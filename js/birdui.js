@@ -83,7 +83,7 @@ window.BS = window.BS || {};
   var boostId = null, pRef = false, pAbil = false, pGo = false, keys = {};
   var phaseWas = '', phaseT = 0, mapT = 0, terrT = 0, terrPose = { x: 0, z: 0 }, mapW = 0, mapH = 0, vw = 0, vh = 0;
   var ghost = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0 }, ghostOn = false;
-  var cam = null, camMode = '', camFov = 62, snapNext = true, camYaw = 0, camPitch = 0, camBank = 0, camDist = CAM_BACK;
+  var cam = null, camMode = '', camFov = 62, snapNext = true, camYaw = 0, camPitch = 0, camBank = 0, camDist = CAM_BACK, camSpeed = 0, camLift = 0;
   var cd = -1, cdShow = 0, cdA = 0, cdV = 0;                   // the launch countdown
   var pos = null, look = null, wantP = null, wantL = null, v = null;
   var spot = { x: 0, y: 0, z: 0 }, lead = { x: 0, y: 0, z: 0, t: 0 };
@@ -331,14 +331,17 @@ window.BS = window.BS || {};
       // swings round gently behind the flock and leans with it, like the plane's camera
       camYaw += wrap(f - camYaw) * (1 - Math.exp(-4 * dt)); camPitch += (g * 0.8 - camPitch) * (1 - Math.exp(-3.5 * dt));
       camBank += (Math.sin(p.roll || 0) * 0.35 - camBank) * (1 - Math.exp(-4.5 * dt));
-      camDist += ((p.phase === 'dive' ? CAM_BACK * 0.85 : CAM_BACK) - camDist) * (1 - Math.exp(-2.5 * dt));
+      // closes in and widens with speed, eased twice over so starting or stopping a boost never kicks
+      k = p.speed || 0; camSpeed += (k - camSpeed) * (snapNext || camMode !== 'chase' ? 1 : 1 - Math.exp(-4 * dt));
+      sp = clamp((camSpeed - 66) / 42, 0, 1);
+      camDist += (CAM_BACK * (1 - 0.15 * sp) - camDist) * (1 - Math.exp(-2.5 * dt));
       cp = Math.cos(camPitch);
       d = camDist;
       dx = Math.sin(camYaw) * cp; dz = -Math.cos(camYaw) * cp;
       wantP.set(p.x - dx * d, p.y - Math.sin(camPitch) * d + CAM_UP, p.z - dz * d);
       k = Math.cos(g) * 70;
       wantL.set(p.x + Math.sin(f) * k, p.y + Math.sin(g) * 70 + 5, p.z - Math.cos(f) * k);
-      fov = p.phase === 'dive' ? 74 : 64;
+      fov = 64 + 10 * sp;
     }
 
     // cut to a new view, otherwise ease (the chase view is already eased through its angles)
@@ -347,13 +350,17 @@ window.BS = window.BS || {};
       pos.lerp(wantP, mode === 'chase' ? 1 : 1 - Math.exp(-8 * dt));
       look.lerp(wantL, mode === 'chase' ? 1 : 1 - Math.exp(-7 * dt));
       if (pos.distanceToSquared(wantP) > 200 * 200) pos.copy(wantP);
-      camFov += (fov - camFov) * (1 - Math.exp(-5 * dt));
+      camFov += (fov - camFov) * (1 - Math.exp(-(mode === 'chase' ? 3 : 5) * dt));
     }
+    k = snapNext || mode !== camMode;
     snapNext = false; camMode = mode;
     g = 3;
     if (BS.World && BS.World.heightAt) g = Math.max(2, BS.World.heightAt(pos.x, pos.z) + 4);
     c.position.copy(pos);
-    if (c.position.y < g) c.position.y = g;
+    // rides smoothly over hills instead of bumping along them, and is never under the ground
+    g = Math.max(0, g + 4 - pos.y);
+    camLift = k ? g : camLift + (g - camLift) * (1 - Math.exp(-(g > camLift ? 9 : 2.5) * dt));
+    c.position.y += Math.max(camLift, g - 4);
     c.up.set(0, 1, 0);
     c.lookAt(look);
     if (mode === 'chase') c.rotateZ(-camBank);
@@ -364,7 +371,7 @@ window.BS = window.BS || {};
 
   // Where a diving flock should point to meet the plane.
   function leadPoint(p, s) {
-    var sp = p.phase === 'dive' || p.boost > 0.3 ? dial('diveSpeed', 108) : dial('speed', 64), cp = Math.cos(s.pitch || 0);
+    var fl = BS.Birds.dials.flyers[p.species], sp = p.phase === 'dive' || p.boost > 0.3 ? fl.dive : fl.speed, cp = Math.cos(s.pitch || 0);
     var vx = Math.sin(s.yaw) * cp * s.speed, vy = Math.sin(s.pitch || 0) * s.speed, vz = -Math.cos(s.yaw) * cp * s.speed;
     var rx = s.x - p.x, ry = s.y - p.y, rz = s.z - p.z;
     var a = vx * vx + vy * vy + vz * vz - sp * sp, b = rx * vx + ry * vy + rz * vz, c = rx * rx + ry * ry + rz * rz;
@@ -626,5 +633,5 @@ window.BS = window.BS || {};
     c.moveTo(x - 8, y - 3); c.quadraticCurveTo(x - 3, y - 5, x, y + 3); c.quadraticCurveTo(x + 3, y - 5, x + 8, y - 3); c.stroke();
   }
 
-  BS.BirdUI = { setTilt: setTilt, askTilt: askTilt, tiltPossible: tiltPossible, init: init, setVisible: setVisible, reset: reset, cameraSnap: cameraSnap, get: get, camera: camera, update: update };
+  BS.BirdUI = { setTilt: setTilt, askTilt: askTilt, tiltPossible: tiltPossible, init: init, setVisible: setVisible, reset: reset, cameraSnap: cameraSnap, get: get, stick: out, camera: camera, update: update };
 })();

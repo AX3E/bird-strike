@@ -33,10 +33,16 @@ window.BS = window.BS || {};
 
   // ---- dials for flocks steered by people ----
   var P = {
-    speed: 64, diveSpeed: 108,   // cruising and boosting, m/s: slower than the plane (about 75), but a boost runs it down
-    // handling: the plane's own flight controls (BS.Flight.attitude), with a flock's quicker numbers. No homing:
-    // the flock only ever goes where its player points it.
-    rates: { rollRate: 1.9, pitchRate: 0.9, maxPitch: 0.9 }, turnBoost: 2.6, stick: 9,
+    // Flying: the plane's own flight controls (BS.Flight.attitude), but every kind of bird has its own speed and agility.
+    // No homing: the flock only ever goes where its player points it. speed = cruising, dive = boosting (m/s): slower than
+    // the plane (about 75), but a boost runs it down. turn = how tightly a bank turns.
+    flyers: [
+      { speed: 66, dive: 112, rollRate: 1.75, pitchRate: 0.95, maxPitch: 0.9, turn: 2.7 },      // magpie: quick and nimble
+      { speed: 64, dive: 108, rollRate: 1.55, pitchRate: 0.85, maxPitch: 0.9, turn: 2.4 },      // galah: the all-rounder
+      { speed: 60, dive: 104, rollRate: 1.2, pitchRate: 0.7, maxPitch: 0.8, turn: 2.0 }         // pelican: big, slow and steady
+    ],
+    stick: 7,                    // how quickly the flock takes up the stick
+    climbCost: 0.2,              // share of speed lost in a vertical climb, and gained in a dive
     clear: 7,                    // lowest height over the ground, metres
     slowFrom: 230, slowTo: 70, slowBy: 0.22,   // closing in from ahead: starts to ease off at the first distance, fully by the second, by this share
     boostTime: 3.5, boostRefill: 3.5,    // seconds of boost in a full meter, and seconds to refill it
@@ -1047,7 +1053,7 @@ window.BS = window.BS || {};
   function newInput() {
     return { x: 0, y: 0, boost: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
   }
-  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, passed: false, spent: false, grow: 0, near: false,
+  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, turn: 1, passed: false, spent: false, grow: 0, near: false,
     att: { roll: 0, pitch: 0, yaw: 0, rollVel: 0, pitchVel: 0, stall: 0, rolling: 0 } }; }
 
   function resetPlayer(f) {
@@ -1150,10 +1156,65 @@ window.BS = window.BS || {};
     api.jamT = j;
   }
 
+  // One step of a flock on its player's stick. q = { sx, sy, turn, att }: shaped and eased like the plane's stick, fine
+  // near the centre, and changes of agility (boosting) are eased too, so nothing ever jolts.
+  function fly(q, species, ix, iy, turn, speed, dt) {
+    var R = P.flyers[species], n = Math.max(1, Math.ceil(dt * 30 - 1e-9)), h = dt / n, k = 1 - Math.exp(-P.stick * h), e = 1 - Math.exp(-4 * h), i, c, y;
+    for (i = 0; i < n; i++) {
+      q.sx += (ix * (0.25 + 0.75 * Math.abs(ix)) - q.sx) * k;
+      q.sy += (iy * (0.25 + 0.75 * Math.abs(iy)) - q.sy) * k;
+      q.turn += (turn - q.turn) * e;
+      c = Math.cos(q.att.roll); y = q.sy;                    // the nose eases into its steepest angle instead of stopping dead
+      if (y * c * q.att.pitch > 0) y *= 1 - c * c * (1 - clamp((R.maxPitch - Math.abs(q.att.pitch)) / 0.3, 0, 1));
+      BS.Flight.attitude(q.att, q.sx, y, h, q.turn, R, R.turn * q.turn / Math.max(30, speed), false, 0);
+    }
+  }
+
+  // Skims the ground instead of digging into it: close to it the nose can only point down so far.
+  function pull(f, at, dt) {
+    var low = -clamp((f.y - groundAt(f.x, f.z) - P.clear) / 45, 0, 1.5);
+    if (at.pitch < low) at.pitch += (low - at.pitch) * (1 - Math.exp(-7 * dt));
+  }
+
+  // A friend's phone: the pilot's device flies the flock, so its answer to the thumb is a moment late. The player's own
+  // flock therefore turns its nose straight away here, by the same rules, and is nudged to match what comes back.
+  // Its position is always the pilot's version, so aiming at the plane stays true.
+  var LAGS = 14, LAG_STEP = 0.05, HIST = 64;                 // delays tried (seconds apart), and frames remembered
+  function newOwn(w) {
+    var q = { sx: 0, sy: 0, turn: 1, t: 0, n: 0, oy: 0, op: 0, or: 0, ey: 0, ep: 0, er: 0, score: [], h: [],
+      att: { roll: w.roll || 0, pitch: w.pit, yaw: w.yaw, rollVel: 0, pitchVel: 0, stall: 0, rolling: 0 } }, i;
+    for (i = 0; i < LAGS; i++) q.score.push(0);
+    for (i = 0; i < HIST; i++) q.h.push({ t: -1, y: 0, p: 0, r: 0 });
+    return q;
+  }
+  function ownStep(q, w, f, o, stick, fresh, dt) {
+    var at = q.att, i, j, b, best = null, h, e, ey, ep, er, k;
+    if (fresh && q.n) {                                      // which moment of ours is this update about? the delay that fits best over time
+      for (i = 0; i < LAGS; i++) {
+        h = null;
+        for (j = q.n - 1; j >= 0 && j > q.n - HIST; j--) { b = q.h[j % HIST]; h = b; if (b.t <= q.t - i * LAG_STEP) break; }
+        ey = wrapPi(w.yaw - h.y - q.oy); ep = w.pit - h.p - q.op; er = wrapPi(w.roll - h.r - q.or);
+        q.score[i] = e = q.score[i] * 0.96 + ey * ey + ep * ep + er * er * 0.25;
+        if (!best || e < best) { best = e || 1e-12; q.ey = ey; q.ep = ep; q.er = er; }
+      }
+    }
+    fly(q, o.species, unit(stick.x), unit(stick.y), (o.species === 0 && o.abilityT > 0 ? P.frenzyTurn : 1) * (f.state === 'dive' ? P.boostTurn : 1), w.sp, dt);
+    pull(f, at, dt);
+    q.t += dt;
+    k = 1 - Math.exp(-(Math.abs(q.ey) + Math.abs(q.ep) > 0.6 ? 8 : 3) * dt);
+    e = q.ey * k; at.yaw += e; q.oy += e; q.ey -= e;
+    e = q.ep * k; at.pitch += e; q.op += e; q.ep -= e;
+    e = q.er * k; at.roll = wrapPi(at.roll + e); q.or += e; q.er -= e;
+    h = q.h[q.n++ % HIST]; h.t = q.t; h.y = at.yaw - q.oy; h.p = at.pitch - q.op; h.r = at.roll - q.or;
+    b = Math.cos(at.pitch);
+    f.dx = Math.sin(at.yaw) * b; f.dy = Math.sin(at.pitch); f.dz = -Math.cos(at.yaw) * b;
+    o.roll = at.roll;
+  }
+
   function updatePlayer(f, dt, t, s, active, pvx, pvy, pvz) {
     var pl = f.pl, o = pl.info, inp = playerInputs[f.index];
     var ix = unit(inp.x), iy = unit(inp.y), boost = !!inp.boost, abil = !!inp.ability, go = !!inp.go, reform = !!inp.reform;
-    var fast, turn, at = pl.att, relx, rely, relz, dist, d2, r, along, sp = 0, yaw, pit, cp, g, rw, k, n, i;
+    var fast, turn, at = pl.att, relx, rely, relz, dist, d2, r, along, sp = 0, yaw, pit, cp, g, rw, k;
     inp.ability = false; inp.go = false; inp.reform = false;
 
     rw = BS.World && BS.World.runway;
@@ -1185,9 +1246,9 @@ window.BS = window.BS || {};
       if (o.queued && active && o.timer <= 0) {
         o.queued = false; o.phase = 'fly'; o.why = ''; o.timer = 0;
         pl.near = false; pl.passed = false;
-        pl.sx = 0; pl.sy = 0;
+        pl.sx = 0; pl.sy = 0; pl.turn = 1;
         pl.att.roll = pl.att.rollVel = pl.att.pitchVel = 0;
-        f.speed = P.speed;
+        f.speed = P.flyers[o.species].speed;
         appear(f);
       } else {
         copyInfo(f, o);
@@ -1195,11 +1256,6 @@ window.BS = window.BS || {};
       }
     }
     if (f.state === 'hit' || f.state === 'waiting') return;
-
-    // the same stick feel as the plane: fine control near the centre, and eased so nothing snaps
-    k = 1 - Math.exp(-P.stick * dt);
-    pl.sx += (ix * (0.25 + 0.75 * Math.abs(ix)) - pl.sx) * k;
-    pl.sy += (iy * (0.25 + 0.75 * Math.abs(iy)) - pl.sy) * k;
 
     f.age += dt;
     relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
@@ -1223,19 +1279,18 @@ window.BS = window.BS || {};
         if (f.state === 'approach' || f.state === 'dive') {
           k = f.state === 'dive';
           o.boost = clamp(o.boost + (k ? -dt / P.boostTime : dt / P.boostRefill), 0, 1);
-          sp = (k ? P.diveSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
+          sp = (k ? P.flyers[o.species].dive : P.flyers[o.species].speed) * (fast ? P.frenzySpeed : 1) * (1 - P.climbCost * f.dy);
           // ease off close to the plane, so there is time to line up the last part
           if (!pl.passed) sp *= 1 - P.slowBy * clamp((P.slowFrom - Math.sqrt((f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y) + (f.z - s.z) * (f.z - s.z))) / (P.slowFrom - P.slowTo), 0, 1);
           if (k) turn *= P.boostTurn;
           at.yaw = Math.atan2(f.dx, -f.dz); at.pitch = Math.asin(clamp(f.dy, -1, 1));
-          for (n = Math.max(1, Math.ceil(dt * 30 - 1e-9)), i = 0; i < n; i++) {
-            BS.Flight.attitude(at, pl.sx, pl.sy, dt / n, turn, P.rates, P.turnBoost * turn / Math.max(30, f.speed), false, 0);
-          }
+          fly(pl, o.species, ix, iy, turn, f.speed, dt);
+          pull(f, at, dt);
           yaw = at.yaw; pit = at.pitch;
           cp = Math.cos(pit);
           f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
         }
-        if (sp) f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
+        if (sp) f.speed += (sp - f.speed) * (1 - Math.exp(-3 * dt));
       }
     }
     if (f.state !== 'approach' && f.state !== 'dive') at.roll *= Math.exp(-3 * dt);
@@ -1249,7 +1304,7 @@ window.BS = window.BS || {};
     }
 
     f.x += f.dx * f.speed * dt;
-    f.y += f.dy * f.speed * dt;
+    f.y += f.dy * f.speed * dt * (f.dy > 0 ? clamp((P.ceiling - f.y) / 50, 0, 1) : 1);      // the climb fades out near the ceiling
     f.z += f.dz * f.speed * dt;
     g = groundAt(f.x, f.z);
     if (f.y < g + P.clear) f.y += Math.max(g + 2 - f.y, (g + P.clear - f.y) * Math.min(1, 6 * dt));
@@ -1374,7 +1429,7 @@ window.BS = window.BS || {};
     if (!snap || !snap.length) return;
     s = plane || (BS.Game && BS.Game.state) || null;
     for (i = 0; i < flocks.length; i++) {
-      f = flocks[i]; row = snap[i];
+      f = flocks[i]; row = snap[i]; fresh = false;
       if (!row || typeof row.length !== 'number') { if (f.group.visible) hide(f, 'waiting', 0); delete players[i]; continue; }
       w = f.net;
       if (!w) w = f.net = { row: null, st: '', x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1, sp: 0, age: 0, birds: f.birds.length, info: null };
@@ -1415,7 +1470,12 @@ window.BS = window.BS || {};
         dx = w.x + w.dx * k - f.x; dy = w.y + w.dy * k - f.y; dz = w.z + w.dz * k - f.z;
         if (dx * dx + dy * dy + dz * dz > 120 * 120) k = 1; else k = 1 - Math.exp(-9 * dt);
         f.x += dx * k; f.y += dy * k; f.z += dz * k;
-        if (o && (f.state === 'approach' || f.state === 'dive')) {   // steered by a person: glide between updates, no steps
+        st = o && (f.state === 'approach' || f.state === 'dive');
+        if (!st || w.age > 1) w.own = null;
+        if (st && i === api.viewFlock && w.age <= 1 && BS.BirdUI && BS.BirdUI.stick) {
+          if (!w.own) w.own = newOwn(w);
+          ownStep(w.own, w, f, o, BS.BirdUI.stick, fresh, dt);
+        } else if (st) {   // steered by a person: glide between updates, no steps
           k = Math.min(w.age, 0.12); last = 1 - Math.exp(-12 * dt);
           cp = Math.atan2(f.dx, -f.dz); cp += wrapPi(w.yaw + w.ry * k - cp) * last;
           k = clamp(w.pit + w.rp * k, -1.5, 1.5); fresh = Math.asin(clamp(f.dy, -1, 1)); fresh += (k - fresh) * last;
