@@ -77,119 +77,251 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
 </div>
 
 <style>
-.panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(rgba(16,35,63,.35),rgba(16,35,63,.75));padding:calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));box-sizing:border-box}
-.card{background:var(--ink);border-radius:22px;border-top:8px solid var(--gold);padding:22px 26px;max-width:520px;width:100%;max-height:100%;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.4);text-align:center}
-.card h1{margin:0;font-size:clamp(34px,8vw,56px);letter-spacing:.02em;line-height:1}
-.card h1 span{color:var(--gold)}
-.card p{margin:10px 0;line-height:1.4;font-size:16px;opacity:.92}
-.card ul{list-style:none;margin:12px 0;padding:0;text-align:left;font-size:15px;line-height:1.5}
-.card li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid rgba(246,243,234,.14)}
-.card li b{color:var(--gold)}
-.go{background:var(--gold);color:var(--ink);font-weight:900;font-size:22px;border-radius:14px;padding:14px 34px;margin-top:10px;min-width:200px}
-.opt{background:rgba(246,243,234,.12);border-radius:10px;padding:9px 14px;margin:10px 4px 0;font-size:14px;font-weight:700}
-.note{font-size:13px!important;opacity:.7!important}
-#result{display:none}
-#rTitle.bad{color:var(--red)}#rTitle.good{color:#6fd07f}
+/* ---- menus: one kit for the main menu, settings, result and play together ----
+   The 3D scene is the picture. Wide screens keep the menus down the left, tall screens along the bottom,
+   and main.js aims the camera at the part that is left over. */
+:root{--navy:rgba(16,35,63,.9);--line:rgba(246,243,234,.16);--soft:rgba(246,243,234,.12);--mut:#b9c4d3;--good:#6fd07f;--bad:#ff8d74;
+  --pt:calc(16px + env(safe-area-inset-top,0px));--pr:calc(16px + env(safe-area-inset-right,0px));--pb:calc(16px + env(safe-area-inset-bottom,0px));--pl:calc(16px + env(safe-area-inset-left,0px));
+  --round:ui-rounded,"SF Pro Rounded","Arial Rounded MT Bold",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:flex-start;box-sizing:border-box;padding:var(--pt) var(--pr) var(--pb) var(--pl);font-family:var(--round)}
+.panel *{box-sizing:border-box}
+.panel p,.panel h1,.panel h2,.panel ul,.panel dl,.panel dd{margin:0;padding:0}
+.panel button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.panel button:focus-visible,.panel input:focus-visible,#netWait button:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 2px var(--ink)}
+#settings,#result,#coop,#netWait{display:none}
+
+.card{display:flex;flex-direction:column;gap:14px;width:min(420px,100%);max-height:100%;overflow:auto;touch-action:pan-y;overscroll-behavior:contain;background:rgba(16,35,63,.95);border-radius:26px;padding:22px;font-size:16px;line-height:1.35;box-shadow:0 14px 40px rgba(16,35,63,.35)}
+.card h1{font-size:34px;font-weight:900;line-height:1;letter-spacing:.01em}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.lab{display:block;font-size:14px;font-weight:700;color:var(--mut);margin-bottom:6px}
+
+/* buttons */
+.go{display:flex;align-items:center;justify-content:center;width:100%;min-height:60px;padding:8px 20px;border-radius:18px;background:var(--gold);color:var(--ink);font-weight:900;font-size:22px;line-height:1.1;text-transform:uppercase;letter-spacing:.03em;box-shadow:0 5px 0 #b27a12;transition:transform .08s,box-shadow .08s}
+.go:active{transform:translateY(4px);box-shadow:0 1px 0 #b27a12}
+.opt{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:8px 18px;border-radius:14px;background:var(--soft);color:var(--cream);font-weight:800;font-size:16px;line-height:1.15}
+.opt:active{background:rgba(246,243,234,.24)}
+.go:disabled,.opt:disabled{opacity:.45;cursor:default}
+.icon{flex:none;width:48px;height:48px;border-radius:50%;padding:0;display:grid;place-items:center;background:var(--soft);color:var(--cream)}
+.icon svg{width:24px;height:24px}
+.acts{display:flex;gap:10px}.acts>.opt{flex:1}
+
+/* one-of-many choices: the picked one is always cream */
+.seg{display:flex;gap:4px;padding:4px;border-radius:16px;background:var(--soft)}
+.seg button{flex:1;min-height:44px;padding:4px 10px;border-radius:12px;background:none;color:var(--cream);font-weight:800;font-size:16px;line-height:1.15}
+.seg button[aria-pressed=true]{background:var(--cream);color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;min-width:0;min-height:76px;padding:8px 4px;border-radius:16px;background:var(--soft);color:var(--cream);font-weight:800;font-size:15px;line-height:1.15}
+.tile[aria-pressed=true]{background:var(--cream);color:var(--ink)}
+.tile svg{display:block;width:52px;height:52px}
+
+/* main menu */
+#title{position:absolute;left:calc(var(--pl) + 6px);top:calc(var(--pt) + 6px);font-size:clamp(46px,7.4vw,92px);font-weight:900;line-height:.86;letter-spacing:-.01em;color:var(--cream);transform:rotate(-3deg);transform-origin:0 100%;-webkit-text-stroke:.17em var(--ink);paint-order:stroke fill;filter:drop-shadow(0 .06em 0 var(--ink));pointer-events:none}
+#title span{display:block;color:var(--gold);margin-left:.42em}
+#btnSettings{position:absolute;right:var(--pr);top:var(--pt);background:var(--navy)}
+#dock{position:absolute;left:var(--pl);bottom:var(--pb);width:min(400px,37vw);min-width:324px;display:flex;flex-direction:column;gap:10px;background:var(--navy);border-radius:24px;padding:10px}
+#facts{min-height:38px;display:grid;align-items:center;padding:0 6px 2px;font-size:15px;font-weight:700;line-height:1.25}
+.bars{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.bars div{font-size:13px;font-weight:700;color:var(--mut)}
+.bars i{display:flex;gap:3px;margin-top:5px}.bars i b{flex:1;height:7px;border-radius:4px;background:rgba(246,243,234,.2)}.bars i b.on{background:var(--gold)}
+#facts strong{display:block;color:var(--gold);font-weight:900}
+#launch{position:absolute;right:var(--pr);bottom:var(--pb);width:min(270px,27vw);display:flex;flex-direction:column;gap:14px}
+#btnFly{min-height:78px;font-size:34px;border-radius:22px}
+#btnTogether{background:var(--navy)}
+.birds #btnFly{background:var(--red);color:#fff;box-shadow:0 5px 0 #8b2f1c}.birds #btnFly:active{box-shadow:0 1px 0 #8b2f1c}
+
+/* settings */
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;min-height:52px;padding:0;background:none;color:var(--cream);font-weight:800;font-size:17px;text-align:left}
+.sw{flex:none;width:60px;height:34px;border-radius:17px;background:rgba(246,243,234,.25);padding:4px;transition:background .15s}
+.sw::after{content:"";display:block;width:26px;height:26px;border-radius:50%;background:var(--cream);transition:transform .15s}
+[aria-checked=true] .sw{background:var(--gold)}[aria-checked=true] .sw::after{transform:translateX(26px)}
+#liveries .tile{min-height:72px;font-size:14px;justify-content:center}
+#stick button{font-size:15px;padding:4px 6px}
+.paint{width:30px;height:30px;border-radius:50%;border:2px solid rgba(16,35,63,.35);transform:rotate(-35deg)}
+#btnHow{border-top:1px solid var(--line);padding-top:8px}
+#btnHow svg{width:22px;height:22px;color:var(--mut)}
+.how{display:grid;gap:9px;font-size:15px;line-height:1.3}
+.how div{display:grid;grid-template-columns:104px 1fr;gap:12px}
+.how dt{font-weight:900;color:var(--gold)}
+
+/* result */
+#rTitle{font-size:clamp(34px,4.4vw,50px);text-transform:uppercase;letter-spacing:-.01em}
+#rTitle.bad{color:var(--bad)}#rTitle.good{color:var(--good)}
+#rTotal{font-size:64px;font-weight:900;line-height:.95;color:var(--gold)}#rTotal small{font-size:18px;color:var(--cream);margin-left:8px;font-weight:800}
+.side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card ul{list-style:none}
+.card li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px;line-height:1.3}
+.card li:last-child{border-bottom:0}
+.card li b{color:var(--gold);text-align:right}
+.note{font-size:14px;color:var(--mut);font-weight:600}
+#btnAgain{font-size:20px}
+
+/* play together */
+#coEntry .cols{display:flex;flex-direction:column;gap:18px}
+#coop input{font:inherit;-webkit-user-select:text;user-select:text;touch-action:manipulation;background:var(--cream);color:var(--ink);border:0;border-radius:14px;min-height:50px;padding:8px 14px;font-weight:800;font-size:18px;width:100%}
+#coop .card>div{display:flex;flex-direction:column;gap:14px}
+#coCode{text-transform:uppercase;letter-spacing:.2em;font-size:22px!important}
+#coCode::placeholder{color:#7c8694;opacity:1}
+.co-row{display:flex;gap:10px;align-items:stretch}.co-row input{flex:1;min-width:0}.co-row .go{flex:none;width:auto;min-height:50px;font-size:18px;background:var(--cream);box-shadow:0 5px 0 #a9a797}.co-row .go:active{box-shadow:0 1px 0 #a9a797}
+#coColours{display:flex;gap:4px;justify-content:space-between;margin-top:12px}
+.co-sw{width:44px;height:44px;border-radius:50%;border:5px solid var(--ink);box-shadow:0 0 0 2px transparent;padding:0}
+.co-sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--cream)}
+#coCodeBig{font-size:clamp(54px,7vw,76px);font-weight:900;letter-spacing:.1em;line-height:1;color:var(--gold);-webkit-user-select:text;user-select:text}
+#coNotice{background:rgba(242,177,52,.16);border-radius:14px;padding:10px 14px;font-size:15px}
+#coWaitText{font-size:18px;font-weight:800}
+.co-dot{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:9px;vertical-align:-1px}
+#coList .co-free{opacity:.7}
+#rList .co-head{border-bottom:0;font-weight:800;padding-bottom:0}
+#netWait{position:fixed;left:50%;top:38%;transform:translateX(-50%);flex-direction:column;align-items:center;gap:12px;background:rgba(16,35,63,.95);border-radius:22px;padding:18px 24px;font-weight:800;text-align:center;z-index:5;font-family:var(--round)}
+
+/* tall screens: menus sit along the bottom */
+@media (orientation:portrait){
+  .panel{align-items:flex-end;justify-content:center}
+  .card{width:min(520px,100%);max-height:calc(100% - 40px)}
+  #title{font-size:clamp(58px,17vw,120px)}
+  #dock{left:50%;transform:translateX(-50%);width:min(520px,calc(100% - 32px));bottom:calc(var(--pb) + 154px)}
+  #launch{left:50%;right:auto;transform:translateX(-50%);width:min(520px,calc(100% - 32px))}
+  #btnFly{min-height:72px}#btnTogether{min-height:52px}
+}
+/* tablets on their side: more room, bigger type */
+@media (orientation:landscape) and (min-height:600px){
+  .panel{--pt:calc(26px + env(safe-area-inset-top,0px));--pr:calc(28px + env(safe-area-inset-right,0px));--pb:calc(28px + env(safe-area-inset-bottom,0px));--pl:calc(28px + env(safe-area-inset-left,0px))}
+  #dock{padding:14px;gap:12px}
+  .tile{min-height:104px;font-size:16px}#dock .tile svg{width:70px;height:70px}
+  .card{padding:28px;gap:18px;width:440px}
+  #btnFly{min-height:96px;font-size:42px}
+}
+/* phones on their side: use the width, in two columns */
+@media (orientation:landscape) and (max-height:480px){
+  .panel{--pt:calc(12px + env(safe-area-inset-top,0px));--pr:calc(14px + env(safe-area-inset-right,0px));--pb:calc(14px + env(safe-area-inset-bottom,0px));--pl:calc(14px + env(safe-area-inset-left,0px))}
+  .card{padding:14px 18px 16px;gap:8px;border-radius:22px;width:384px}
+  .card.wide{width:min(620px,100%)}
+  .card h1{font-size:28px}
+  #title{font-size:56px}
+  #dock{gap:7px;padding:8px}.tile{min-height:72px;padding:6px 4px}#dock .tile svg{width:44px;height:44px}
+  #launch{flex-direction:row;align-items:flex-end;gap:12px;width:auto;left:calc(var(--pl) + max(324px,min(400px,37vw)) + 14px)}#btnTogether{flex:1 1 0;min-height:58px;padding:6px 10px;border-radius:18px}#btnFly{flex:1.5 1 0;min-height:70px;font-size:30px;margin-bottom:5px}#btnTogether{margin-bottom:5px}
+  .row{min-height:44px}#setCard{padding:10px 18px;gap:4px}#setCard.wide{padding:14px 18px 16px;gap:8px}#setMain{gap:5px}#setMain .lab{margin-bottom:2px}#liveries .tile{min-height:62px}
+  #btnHow{padding-top:0}
+  #howBody{display:grid;grid-template-columns:1fr 1fr;gap:9px 22px;font-size:14px}.how div{grid-template-columns:78px 1fr;gap:8px}
+  #result .card{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:12px 22px;align-items:center}#result .side:nth-child(2){grid-area:1/2/3/3}
+  #rTotal{font-size:46px}#rTitle{font-size:32px}.card li{padding:4px 0;font-size:14px}
+  .go{min-height:52px}
+  #coEntry .cols{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  #coop #coLobby{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;align-items:center}
+  #coop .card>div{gap:8px}#coCodeBig{font-size:50px}
+}
+@media (orientation:landscape) and (max-height:480px) and (max-width:640px){
+  #title{font-size:40px}#dock{width:54vw;min-width:0}#launch{flex-direction:column;align-items:stretch;left:calc(var(--pl) + 54vw + 12px)}#btnTogether,#btnFly{flex:none;margin:0}
+}
 </style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-jet" viewBox="0 0 48 48"><path d="M24 3c2.2 0 3.4 3 3.4 6.500v7.500L45 28.500v4L27.400 28v9l6.100 4.600V45L24 42.800 14.500 45v-3.400l6.100-4.600v-9L3 32.500v-4L20.600 17V9.500C20.600 6 21.800 3 24 3z"/></symbol>
+  <symbol id="p-0" viewBox="0 0 48 48"><g fill="#F2B134"><rect x="13.600" y="17.500" width="4.600" height="8" rx="2"/><rect x="29.800" y="17.500" width="4.600" height="8" rx="2"/></g><use href="#i-jet" transform="translate(6 7) scale(.75)" width="48" height="48"/></symbol>
+  <symbol id="p-1" viewBox="0 0 48 48"><g fill="#F2B134"><rect x="11.500" y="16.500" width="5.500" height="9.500" rx="2.500"/><rect x="31" y="16.500" width="5.500" height="9.500" rx="2.500"/></g><use href="#i-jet" transform="translate(2.600 3) scale(.89)" width="48" height="48"/></symbol>
+  <symbol id="p-2" viewBox="0 0 48 48"><g fill="#F2B134"><rect x="12.500" y="15.500" width="5" height="9" rx="2.300"/><rect x="30.500" y="15.500" width="5" height="9" rx="2.300"/><rect x="5" y="20.500" width="5" height="9" rx="2.300"/><rect x="38" y="20.500" width="5" height="9" rx="2.300"/></g><path d="M24 1c3.400 0 5 3.500 5 7.500v8L47.500 29v4.500L29 29.500v8l7 5.200V47l-12-2.600L12 47v-4.300l7-5.200v-8L.5 33.500V29L19 16.500v-8C19 4.500 20.600 1 24 1z"/></symbol>
+  <symbol id="b-0" viewBox="0 0 48 48"><path fill="#F2B134" d="M24 6l2 6h-4z"/><path d="M24 10c2.400 0 3.700 2 3.700 5 5.300-3.600 9.800-3.200 13.300.5 2.600 2.700 4.600 6.500 6 11.500-4.400-5-9.300-6.400-18.500-4.300-.3 5.300-1.300 9.200-2.500 12.300l2.500 6h-9l2.500-6c-1.200-3.100-2.200-7-2.500-12.300C10.300 20.600 5.400 22 1 27c1.400-5 3.400-8.800 6-11.500 3.500-3.700 8-4.100 13.300-.5 0-3 1.300-5 3.700-5z"/></symbol>
+  <symbol id="b-1" viewBox="0 0 48 48"><path d="M22 14C14 11 7 14 3 24l3 1-1 4 4-.5-.5 4 4-1.500 1 3.500c3-1.500 5.300-3.300 7-5.500L18 42h12l-2.500-13c1.700 2.200 4 4 7 5.500l1-3.500 4 1.500-.5-4 4 .5-1-4 3-1c-4-10-11-13-19-10z"/><path fill="#EE8DA2" d="M24 4.500c4 0 5.800 3 5.800 6.500 0 2-.4 3.600-1 5 .9 5.600-.3 11-4.800 15-4.500-4-5.700-9.400-4.800-15-.6-1.400-1-3-1-5 0-3.500 1.800-6.500 5.800-6.500z"/></symbol>
+  <symbol id="b-2" viewBox="0 0 48 48"><path fill="#F2B134" d="M24 0c1.800 3 2.600 8 2.600 14h-5.200C21.400 8 22.200 3 24 0z"/><path d="M24 11c2.300 0 3.700 1.700 4 4.500C35 12 42 13 47.500 20l-2.500.8 1 3.400-3.800-.4.300 3.400-4.200-1.600-.4 3.200c-3-1.700-5.700-2-8.400-1.300-.4 4.500-1.300 8-2.600 10.700l2.600 5.800h-11l2.600-5.800c-1.300-2.700-2.200-6.200-2.600-10.700-2.700-.7-5.400-.4-8.400 1.300l-.4-3.200-4.200 1.600.3-3.400-3.800.4 1-3.400L.5 20C6 13 13 12 20 15.500c.3-2.800 1.700-4.500 4-4.500z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.700" fill="none" stroke="currentColor" stroke-width="2.600"/><circle cx="8" cy="17" r="2.700" fill="none" stroke="currentColor" stroke-width="2.600"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M14.500 5l-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></symbol>
+</svg>
+
 <div class="panel" id="menu">
-  <div class="card">
-    <h1>BIRD <span>STRIKE</span></h1>
-    <p>Take off, fly the course and land in one piece. Bad flying will end your flight, and so will the birds.</p>
-    <ul id="howPilot">
-      <li><span>Right thumb</span><b>Steer: pull down to climb</b></li>
-      <li><span>Left levers</span><b>Thrust: push up to take off</b></li>
-      <li><span>Clouds</span><b>Hide you from the birds</b></li>
-      <li><span>Under the bridge, or skim the sea</span><b>Turn invisible</b></li>
-      <li><span>Tilt, then pull</span><b>Turn hard the way you are tilted</b></li>
-      <li><span>Rings</span><b>Random one-use ability</b></li>
-      <li><span>Fly low</span><b>Faster, and birds miss more</b></li>
-      <li><span>Keyboard</span><b>Arrows steer, R/F thrust, Space ability</b></li>
-    </ul>
-    <ul id="howBirds" style="display:none">
-      <li><span>Ambush map</span><b>Pick your spot and height, then GO</b></li>
-      <li><span>Right thumb</span><b>Steer your flock</b></li>
-      <li><span>DIVE</span><b>Commit to the attack</b></li>
-      <li><span>Miss?</span><b>You re-form ahead of the plane</b></li>
-      <li><span>Fury</span><b>Fills up for your flock's ability</b></li>
-    </ul>
-    <button class="opt" id="btnRole" style="font-size:16px;padding:11px 18px">Playing as: Pilot</button>
-    <button class="opt" id="btnFlock" style="font-size:16px;padding:11px 18px;display:none">Flock: Seagulls</button>
-    <button class="opt" id="btnPlane" style="font-size:16px;padding:11px 18px">Plane: Voyager</button>
-    <p id="planeStats" class="note" style="opacity:.95!important;margin:8px 0 4px"></p>
-    <button class="go" id="btnFly">FLY</button><br>
-    <button class="opt" id="btnTogether" style="font-size:16px;padding:12px 22px">Play together</button><br>
-    <button class="opt" id="btnInvert">Stick: pull down to climb</button>
-    <button class="opt" id="btnMute">Sound: on</button>
-    <button class="opt" id="btnLivery">Colours: Classic</button>
-    <p class="note">Concept build: fly against computer birds, or play together with one pilot and up to three flocks.</p>
+  <h1 id="title">BIRD <span>STRIKE</span></h1>
+  <button class="icon" id="btnSettings" aria-label="Settings"><svg aria-hidden="true"><use href="#i-gear"/></svg></button>
+  <div id="dock">
+    <div class="seg" id="roles" role="group" aria-label="Play as">
+      <button id="rolePilot">Pilot</button><button id="roleBirds">Birds</button>
+    </div>
+    <div class="tiles" id="picks" role="group"></div>
+    <div id="facts" role="status"></div>
   </div>
-</div>
-<div class="panel" id="result">
-  <div class="card">
-    <h1 id="rTitle">LANDED</h1>
-    <p id="rWhy"></p>
-    <ul id="rList"></ul>
-    <p id="rBest" class="note"></p>
-    <button class="go" id="btnAgain">FLY AGAIN</button>
-    <button class="opt" id="btnSolo" style="display:none" onclick="BS.Net.leave()">Leave the room</button>
+  <div id="launch">
+    <button class="opt" id="btnTogether">Play together</button>
+    <button class="go" id="btnFly">Fly</button>
   </div>
 </div>
 
-<style>
-#coop,#netWait{display:none}
-#coop h1{font-size:clamp(28px,7vw,42px)}
-#coop .opt{min-height:44px;padding:10px 16px;font-size:15px}
-#coop .go:disabled,#coop .opt:disabled{opacity:.45;cursor:default}
-#coop input{font:inherit;-webkit-user-select:text;user-select:text;touch-action:manipulation;box-sizing:border-box;background:var(--cream);color:var(--ink);border:0;border-radius:12px;min-height:48px;padding:8px 14px;font-weight:800;font-size:18px;width:100%}
-#coop label{display:block;text-align:left;font-size:14px;font-weight:700;margin:14px 0 6px}
-#coop button:focus-visible,#coop input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-#coCode{text-transform:uppercase;letter-spacing:.25em;text-align:center;font-size:22px!important}
-#coCode::placeholder{opacity:.35}
-.co-row{display:flex;gap:10px;align-items:stretch}.co-row input{flex:1;min-width:0}.co-row .go{flex:none;margin:0;min-width:0;padding:0 24px;font-size:18px}
-#coColours{display:flex;gap:8px;justify-content:space-between}
-.co-sw{width:44px;height:44px;border-radius:50%;border:4px solid var(--ink);box-shadow:0 0 0 2px transparent;padding:0}
-.co-sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--cream)}
-.co-or{margin:18px 0 4px!important;font-size:14px!important;opacity:.7!important}
-#coHost{width:100%;margin-top:20px}
-#coCodeBig{font-size:clamp(52px,16vw,84px);font-weight:900;letter-spacing:.14em;margin-right:-.14em;line-height:1.1;color:var(--gold);-webkit-user-select:text;user-select:text}
-#coNotice{background:rgba(242,177,52,.16);border-left:4px solid var(--gold);border-radius:6px;padding:10px 12px;text-align:left;font-size:15px!important}
-.co-dot{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:9px;vertical-align:-1px}
-#coList li{align-items:center;min-height:30px;font-size:16px}#coList .co-free{opacity:.45}
-#rList .co-head{border-bottom:0;font-weight:800}
-#netWait{position:fixed;left:50%;top:38%;transform:translateX(-50%);flex-direction:column;align-items:center;gap:10px;background:rgba(16,35,63,.92);border-radius:16px;padding:16px 24px;font-weight:800;text-align:center;z-index:5}
-#netWait .opt{min-height:44px;margin:0}
-@media (max-height:460px){#coCodeBig{font-size:44px}#coop .card{padding-top:12px}}
-</style>
+<div class="panel" id="settings" role="dialog" aria-labelledby="setTitle">
+  <div class="card" id="setCard">
+    <div class="head">
+      <button class="icon" id="howBack" aria-label="Back to settings" style="display:none"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+      <h1 id="setTitle" style="flex:1">Settings</h1>
+      <button class="icon" id="setClose" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="side" id="setMain">
+      <button class="row" id="btnMute" role="switch" aria-checked="true">Sound<span class="sw"></span></button>
+      <div><span class="lab" id="labStick">Stick</span>
+        <div class="seg" id="stick" role="group" aria-labelledby="labStick"><button id="stickPull">Pull down to climb</button><button id="stickPush">Push up to climb</button></div></div>
+      <div id="paintRow"><span class="lab" id="labPaint">Plane colours</span>
+        <div class="tiles" id="liveries" role="group" aria-labelledby="labPaint"></div></div>
+      <button class="row" id="btnHow">How to fly<svg aria-hidden="true"><use href="#i-next"/></svg></button>
+    </div>
+    <div class="side" id="setHow" style="display:none">
+      <div class="seg" id="howRoles" role="group" aria-label="Controls for"><button>Pilot</button><button>Birds</button></div>
+      <dl class="how" id="howBody"></dl>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="result">
+  <div class="card wide">
+    <div class="side">
+      <h1 id="rTitle">Landed</h1>
+      <p id="rWhy"></p>
+      <p id="rTotal"></p>
+      <p id="rBest" class="note"></p>
+    </div>
+    <div class="side">
+      <ul id="rList"></ul>
+    </div>
+    <div class="side">
+      <button class="go" id="btnAgain">Fly again</button>
+      <div class="acts"><button class="opt" id="btnMenu">Main menu</button><button class="opt" id="btnSolo" style="display:none" onclick="BS.Net.leave()">Leave the room</button></div>
+    </div>
+  </div>
+</div>
+
 <div class="panel" id="coop">
-  <div class="card">
+  <div class="card wide">
     <p id="coNotice" role="status" style="display:none"></p>
     <div id="coEntry">
-      <h1>PLAY <span>TOGETHER</span></h1>
-      <p>One player flies the plane. Up to three others each steer a flock and try to bring it down. Take turns.</p>
-      <label for="coName">Your nickname (or just pick a colour)</label>
-      <input id="coName" maxlength="12" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
-      <div id="coColours" role="group" aria-label="Your colour" style="margin-top:12px"></div>
-      <button class="go" id="coHost">HOST A FLIGHT</button>
-      <p class="co-or">or join a friend's room</p>
-      <div class="co-row">
-        <input id="coCode" aria-label="Room code" placeholder="CODE" maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
-        <button class="go" id="coJoin">JOIN</button>
+      <div class="head"><h1>Play together</h1><button class="icon" id="coBack" aria-label="Back to solo play"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+      <p>One player flies. Up to three friends each steer a flock and try to bring the plane down.</p>
+      <div class="cols">
+        <div>
+          <label class="lab" for="coName">Nickname and colour</label>
+          <input id="coName" maxlength="12" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+          <div id="coColours" role="group" aria-label="Your colour"></div>
+        </div>
+        <div class="side">
+          <button class="go" id="coHost">Host a flight</button>
+          <div style="margin-top:8px"><label class="lab" for="coCode">Or join a friend's room</label>
+          <div class="co-row">
+            <input id="coCode" placeholder="CODE" maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+            <button class="go" id="coJoin">Join</button>
+          </div></div>
+        </div>
       </div>
-      <button class="opt" id="coBack">Back to solo play</button>
     </div>
     <div id="coWait" style="display:none">
-      <p id="coWaitText" role="status" style="font-size:18px;font-weight:700"></p>
+      <p id="coWaitText" role="status"></p>
       <button class="opt" id="coCancel">Cancel</button>
     </div>
     <div id="coLobby" style="display:none">
-      <p style="margin:0">Room code</p>
-      <div id="coCodeBig"></div>
+      <div class="side">
+        <div><span class="lab">Room code</span><div id="coCodeBig"></div></div>
+        <p id="coStatus" role="status"></p>
+      </div>
       <ul id="coList"></ul>
-      <p id="coStatus" role="status"></p>
-      <button class="go" id="coStart">START FLIGHT</button><br>
-      <button class="opt" id="coPlane"></button>
-      <button class="opt" id="coFlock"></button>
-      <button class="opt" id="coLeave">Leave</button>
+      <button class="go" id="coStart">Start flight</button>
+      <div class="acts">
+        <button class="opt" id="coPlane"></button>
+        <button class="opt" id="coFlock"></button>
+        <button class="opt" id="coLeave">Leave</button>
+      </div>
     </div>
   </div>
 </div>

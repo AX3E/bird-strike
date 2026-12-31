@@ -76,60 +76,130 @@
 
     $('btnFly').addEventListener('click', begin);
     $('btnAgain').addEventListener('click', function () { if (linkedResult) BS.Net.next(); else begin(); });
-    $('btnInvert').addEventListener('click', function () {
-      BS.Input.invert = !BS.Input.invert;
-      this.textContent = BS.Input.invert ? 'Stick: push up to climb' : 'Stick: pull down to climb';
-    });
+    $('btnMenu').addEventListener('click', toMenu);
     safe(function () { var v = localStorage.getItem('birdstrike-plane'); if (v !== null) planeIx = +v || 0; });
-    $('btnPlane').addEventListener('click', function () {
-      planeIx = (planeIx + 1) % BS.PLANES.length; applyPlane();
-      safe(function () { localStorage.setItem('birdstrike-plane', planeIx); });
-      resetFlight();
-    });
-    applyPlane();
     safe(function () { livery = +(localStorage.getItem('birdstrike-livery') || 0) || 0; });
+    safe(function () { role = localStorage.getItem('birdstrike-role') === 'birds' ? 'birds' : 'pilot'; myFlock = Math.abs(+localStorage.getItem('birdstrike-flock') || 0) % 3 | 0; });
+    safe(function () { muted = localStorage.getItem('birdstrike-sound') === 'off'; BS.Input.invert = localStorage.getItem('birdstrike-stick') === 'push'; });
+    canBird = !!(BS.BirdUI && BS.Birds.setPlayer && BS.AutoPilot);
+    if (!canBird) { role = 'pilot'; $('roles').style.display = 'none'; }
+    applyPlane();
     showLivery = function () {
-      if (!BS.PlaneView.setLivery) { $('btnLivery').style.display = 'none'; return; }
-      var names = BS.PlaneView.liveryNames || ['Classic', 'Two', 'Three'];
-      livery = ((livery % names.length) + names.length) % names.length;
-      BS.PlaneView.setLivery(livery);
-      $('btnLivery').textContent = 'Colours: ' + names[livery];
+      if (!BS.PlaneView.setLivery) return;
+      var n = BS.PlaneView.liveryNames.length;
+      livery = ((livery % n) + n) % n; BS.PlaneView.setLivery(livery); paintMenu();
     };
-    $('btnLivery').addEventListener('click', function () {
-      livery++; showLivery();
-      safe(function () { localStorage.setItem('birdstrike-livery', livery); });
-    });
+    buildMenus();
     showLivery();
-    // play as the pilot or as a flock
-    safe(function () { role = localStorage.getItem('birdstrike-role') === 'birds' ? 'birds' : 'pilot'; myFlock = (+localStorage.getItem('birdstrike-flock') || 0) % 3; });
-    function showRole() {
-      var can = !!(BS.BirdUI && BS.Birds.setPlayer && BS.AutoPilot);
-      if (!can) role = 'pilot';
-      $('btnRole').style.display = can ? '' : 'none';
-      $('btnRole').textContent = role === 'birds' ? 'Playing as: Birds' : 'Playing as: Pilot';
-      $('btnFlock').style.display = role === 'birds' ? '' : 'none';
-      $('btnFlock').textContent = 'Flock: ' + FLOCK_NAMES[myFlock];
-      $('btnFly').textContent = role === 'birds' ? 'HUNT' : 'FLY';
-      $('howPilot').style.display = role === 'birds' ? 'none' : '';
-      $('howBirds').style.display = role === 'birds' ? '' : 'none';
-    }
-    $('btnRole').addEventListener('click', function () { role = role === 'birds' ? 'pilot' : 'birds'; safe(function () { localStorage.setItem('birdstrike-role', role); }); showRole(); });
-    $('btnFlock').addEventListener('click', function () { myFlock = (myFlock + 1) % 3; safe(function () { localStorage.setItem('birdstrike-flock', myFlock); }); showRole(); });
-    showRole();
     // ability button: the stored one-use ring power-up
     function press(id, fn) { $(id).addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); fn(); }); }
     press('btnPower', function () { wantPower = true; });
     window.addEventListener('keydown', function (e) { if (birdView()) return; if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat) wantPower = true; });
-    $('btnMute').addEventListener('click', function () {
-      muted = !muted; safe(function () { BS.Audio.setMuted(muted); });
-      this.textContent = muted ? 'Sound: off' : 'Sound: on';
-    });
-
     Array.prototype.forEach.call(document.querySelectorAll('button'), function (b) { b.addEventListener('click', function () { snd('click'); }); });
     if (BS.Net && BS.Net.init) BS.Net.init(netHooks()); else $('btnTogether').style.display = 'none';
     resetFlight();
     last = performance.now();
     requestAnimationFrame(frame);
+  }
+
+  // ---- menus ---------------------------------------------------------------
+  var canBird = true, howRole = 'pilot', calm = false;
+  var FLOCK_INFO = [['Frenzy', 'A burst of speed to run it down'], ['Screech', 'Jams the plane\u2019s shield'], ['Heavy hit', 'One strike that does extra damage']];
+  var PAINT = [['#F7F7F2', '#E23A2E'], ['#1C2C5E', '#F2B632'], ['#0F8F8C', '#FF8A2A']];
+  var HOW = {
+    pilot: [['Steer', 'Right thumb. Pull down to climb.'], ['Thrust', 'Left levers. Push up to take off.'], ['Barrel roll', 'Hold the stick right over. Birds cannot hit you mid-roll.'],
+      ['Rings', 'Each one gives a random ability you can use once.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
+      ['Fly low', 'You go faster and birds miss more.'], ['Land', 'Ease the thrust back for the runway.'], ['Keyboard', 'Arrows steer, R and F thrust, Space ability.']],
+    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb turns your flock.'], ['Dive', 'Commit to the attack.'],
+      ['Ability', 'Fury fills as you attack, then powers your flock\u2019s ability.'], ['Re-form', 'Missed? Tap RE-FORM to start a new ambush.']]
+  };
+  function save(key, v) { safe(function () { localStorage.setItem('birdstrike-' + key, v); }); }
+  function press1(el, on) { el.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  function each(id, fn) { Array.prototype.forEach.call($(id).children, fn); }
+  function use(id) { return '<svg aria-hidden="true" fill="currentColor"><use href="#' + id + '"/></svg>'; }
+  function tile(host, html, fn) { var b = document.createElement('button'); b.className = 'tile'; b.innerHTML = html; b.addEventListener('click', fn); $(host).appendChild(b); }
+
+  function setPlane(i) { planeIx = i; applyPlane(); save('plane', planeIx); resetFlight(); }
+  function setRole(r) { role = r; howRole = r; save('role', r); buildPicks(); paintMenu(); }
+  function buildPicks() {
+    var birds = role === 'birds'; $('picks').textContent = '';
+    $('picks').setAttribute('aria-label', birds ? 'Your flock' : 'Your plane');
+    if (birds) FLOCK_NAMES.forEach(function (n, i) { tile('picks', use('b-' + i) + n, function () { myFlock = i; save('flock', i); paintMenu(); }); });
+    else BS.PLANES.forEach(function (P, i) { tile('picks', use('p-' + i) + P.name, function () { setPlane(i); }); });
+  }
+  function buildMenus() {
+    howRole = role;
+    safe(function () { calm = matchMedia('(prefers-reduced-motion: reduce)').matches; });
+    $('rolePilot').addEventListener('click', function () { setRole('pilot'); });
+    $('roleBirds').addEventListener('click', function () { setRole('birds'); });
+    buildPicks();
+    if (BS.PlaneView.setLivery) BS.PlaneView.liveryNames.forEach(function (n, i) {
+      var c = PAINT[i] || PAINT[0];
+      tile('liveries', '<span class="paint" style="background:linear-gradient(' + c[0] + ' 55%,' + c[1] + ' 55%)"></span>' + n.replace('&', 'and'), function () { livery = i; showLivery(); save('livery', i); });
+    }); else $('paintRow').style.display = 'none';
+    $('btnMute').addEventListener('click', function () { muted = !muted; save('sound', muted ? 'off' : 'on'); safe(function () { BS.Audio.setMuted(muted); }); paintMenu(); });
+    $('stickPull').addEventListener('click', function () { BS.Input.invert = false; save('stick', 'pull'); paintMenu(); });
+    $('stickPush').addEventListener('click', function () { BS.Input.invert = true; save('stick', 'push'); paintMenu(); });
+    $('btnSettings').addEventListener('click', function () { $('menu').style.display = 'none'; $('settings').style.display = 'flex'; showHow(false); $('setClose').focus({ preventScroll: true }); });
+    $('setClose').addEventListener('click', closeSettings);
+    $('btnHow').addEventListener('click', function () { showHow(true); $('howBack').focus({ preventScroll: true }); });
+    $('howBack').addEventListener('click', function () { showHow(false); $('btnHow').focus({ preventScroll: true }); });
+    if (!canBird) $('howRoles').style.display = 'none';
+    each('howRoles', function (b, i) { b.addEventListener('click', function () { howRole = i ? 'birds' : 'pilot'; showHow(true); }); });
+    window.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || $('settings').style.display !== 'flex') return;
+      if ($('setHow').style.display === 'none') closeSettings(); else $('howBack').click();
+    });
+  }
+  function closeSettings() { $('settings').style.display = 'none'; $('menu').style.display = 'flex'; $('btnSettings').focus({ preventScroll: true }); }
+  function showHow(on) {
+    $('setMain').style.display = on ? 'none' : ''; $('setHow').style.display = on ? '' : 'none'; $('howBack').style.display = on ? '' : 'none';
+    $('setTitle').textContent = on ? 'How to fly' : 'Settings'; $('setCard').classList.toggle('wide', on);
+    each('howRoles', function (b, i) { press1(b, (howRole === 'birds') === !!i); });
+    $('howBody').innerHTML = HOW[howRole].map(function (h) {
+      return '<div><dt>' + h[0] + '</dt><dd>' + (h[0] === 'Steer' && howRole === 'pilot' && BS.Input.invert ? 'Right thumb. Push up to climb.' : h[1]) + '</dd></div>';
+    }).join('');
+  }
+  // show what is picked, everywhere it is shown
+  function paintMenu() {
+    var birds = role === 'birds', P = BS.PLANES[planeIx], F = FLOCK_INFO[myFlock];
+    $('menu').classList.toggle('birds', birds);
+    press1($('rolePilot'), !birds); press1($('roleBirds'), birds);
+    each('picks', function (b, i) { press1(b, i === (birds ? myFlock : planeIx)); });
+    each('liveries', function (b, i) { press1(b, i === livery); });
+    $('facts').innerHTML = birds ? '<div><strong>' + F[0] + '</strong>' + F[1] + '</div>'
+      : '<div class="bars">' + ['Speed', 'Agility', 'Hull'].map(function (n, i) {
+        var v = P.bars[i]; return '<div role="img" aria-label="' + n + ' ' + v + ' of 3">' + n + '<i>' + [1, 2, 3].map(function (q) { return '<b' + (q <= v ? ' class="on"' : '') + '></b>'; }).join('') + '</i></div>';
+      }).join('') + '</div>';
+    $('btnFly').textContent = birds ? 'Hunt' : 'Fly';
+    $('btnMute').setAttribute('aria-checked', muted ? 'false' : 'true');
+    press1($('stickPull'), !BS.Input.invert); press1($('stickPush'), BS.Input.invert);
+  }
+  function toMenu() { $('result').style.display = 'none'; mode = 'menu'; resetFlight(); layout(); $('menu').style.display = 'flex'; }
+
+  // While a menu is up, slide the picture into the space the menu leaves free.
+  var shifted = false;
+  function shiftView(x, y) {
+    var w = window.innerWidth, h = window.innerHeight;
+    camera.setViewOffset(w, h, -x * w, -y * h, w, h); shifted = true;
+  }
+  function unshift() { if (shifted) { shifted = false; camera.clearViewOffset(); } }
+  // Beauty shot of the parked plane, tail towards us and nose towards the course. A chosen flock hovers over it.
+  var hover = [];
+  function menuCamera(dt, time) {
+    var w = window.innerWidth, h = window.innerHeight, tall = w < h, small = h < 480, birds = role === 'birds' && canBird, info = BS.PlaneView.getModelInfo ? BS.PlaneView.getModelInfo() : null;
+    var size = 10 + (info ? info.length : 20) * 0.62, a = 0.86 + (calm ? 0 : Math.sin(time * 0.16) * 0.09);
+    var span = tall ? 0.84 * w : 0.5 * w, d = Math.min(size * h / (0.76 * span), 95);   // 0.76: 2 x tan of half the 42 degree lens
+    if (small) d *= 1.12; if (birds) d *= 1.1;
+    camera.up.set(0, 1, 0);
+    camera.position.set(s.x + Math.sin(a) * d, s.y + d * 0.17, s.z + Math.cos(a) * d);
+    camera.lookAt(s.x, s.y + 1.5, s.z);
+    if (camera.fov !== 42) camera.fov = 42;
+    if (tall) shiftView(0, birds ? -0.08 : -0.12); else shiftView(0.19, small ? (birds ? 0.03 : -0.02) : 0.03);
+    if (!BS.Birds.applySnapshot) return;
+    for (var i = 0; i < BS.Birds.flocks.length; i++) hover[i] = birds && i === myFlock ? [1, s.x + 1, s.y + size * (small ? 0.42 : 0.55), s.z - 4, 0.75, 0, 0, 7] : [0, 0, 0, 0];
+    BS.Birds.viewFlock = birds ? myFlock : -1;                     // no marker ring round it
+    BS.Birds.applySnapshot(hover.slice(), dt, s);
   }
 
   function layout() {
@@ -154,9 +224,7 @@
     ROTATE = P.rotate; hullMax = P.hull; baseDrag = C.dragK; baseHit = C.hitRadius; baseThrust = C.thrust;
     if (BS.PlaneView.setModel) BS.PlaneView.setModel(planeIx);
     if (BS.PlaneView.getModelInfo && BS.Atmos.setTip) { var m = BS.PlaneView.getModelInfo(); if (m) BS.Atmos.setTip(m.tipX, m.tipY, m.tipZ); }
-    var dots = function (n) { return '\u25CF\u25CF\u25CF'.slice(0, n) + '\u25CB\u25CB\u25CB'.slice(0, 3 - n); };
-    $('btnPlane').textContent = 'Plane: ' + P.name;
-    $('planeStats').innerHTML = '<b>' + P.blurb + '</b><br>Speed ' + dots(P.bars[0]) + ' &nbsp; Agility ' + dots(P.bars[1]) + ' &nbsp; Hull ' + dots(P.bars[2]) + ' (' + P.hull + ' strikes)';
+    paintMenu();
   }
 
   function resetFlight() {
@@ -191,10 +259,10 @@
   }
 
   function begin() {
-    link = null; linkedResult = false; $('btnSolo').style.display = 'none';
+    link = null; linkedResult = false; $('btnSolo').style.display = 'none'; $('btnMenu').style.display = ''; BS.Birds.viewFlock = -1;
     safe(function () { BS.Audio.init(); BS.Audio.setMuted(muted); });
     resetFlight();
-    $('menu').style.display = 'none'; $('result').style.display = 'none';
+    $('menu').style.display = 'none'; $('settings').style.display = 'none'; $('result').style.display = 'none'; unshift();
     $('hud').style.display = 'flex';
     BS.Input.setVisible(!birdMode());
     if (BS.BirdUI) BS.BirdUI.setVisible(birdMode());
@@ -305,7 +373,7 @@
   }
 
   function finish(ok, why) {
-    mode = 'done';
+    mode = 'done'; $('toast').style.opacity = 0;
     BS.Input.setVisible(false);
     if (BS.BirdUI) BS.BirdUI.setVisible(false);
     if (BS.Instruments) BS.Instruments.setVisible(false);
@@ -337,19 +405,19 @@
       if (typeof r[1] === 'number') total += r[1];
       html += '<li><span>' + r[0] + '</span><b>' + (typeof r[1] === 'number' ? '+' + r[1] : r[1]) + '</b></li>';
     });
-    html += '<li><span>Total</span><b>' + total + '</b></li>';
     $('rList').innerHTML = html;
     $('rTitle').textContent = birdMode() ? (ok ? 'IT GOT AWAY' : 'PLANE DOWN!') : (ok ? 'LANDED!' : 'CRASHED');
     $('rTitle').className = (birdMode() ? !ok : ok) ? 'good' : 'bad';
-    $('btnAgain').textContent = birdMode() ? 'HUNT AGAIN' : 'FLY AGAIN';
+    $('btnAgain').textContent = birdMode() ? 'Hunt again' : 'Fly again';
     $('rWhy').textContent = why;
-    var best = total;
+    var best = total, was = 0;
     safe(function () {
       var key = birdMode() ? 'birdstrike-best-birds' : 'birdstrike-best';
-      best = Math.max(total, +(localStorage.getItem(key) || 0));
+      was = +(localStorage.getItem(key) || 0); best = Math.max(total, was);
       localStorage.setItem(key, best);
     });
-    $('rBest').textContent = 'Best score on this device: ' + best;
+    $('rTotal').innerHTML = total + '<small>points</small>'; $('rTotal').style.display = '';
+    $('rBest').textContent = total > was ? 'New best on this device' : 'Best on this device: ' + best;
     $('result').style.display = 'flex';
   }
 
@@ -369,7 +437,7 @@
     $('rWhy').textContent = R.why;
     BS.Net.resultRows(R, $('rList'));
     $('rBest').textContent = 'Everyone gets a turn in the pilot\'s seat.';
-    $('btnAgain').textContent = BS.Net.nextLabel(); $('btnSolo').style.display = '';
+    $('btnAgain').textContent = BS.Net.nextLabel(); $('btnSolo').style.display = ''; $('btnMenu').style.display = 'none'; $('rTotal').style.display = 'none';
     $('result').style.display = 'flex';
   }
   // hand the screen back after a linked flight, and put this player's own plane and colours back
@@ -400,8 +468,8 @@
       result: function (R) { showLinked(R, false); snd(R.ok ? 'lose' : 'win'); },
       toast: toast,
       unlock: function () { safe(function () { BS.Audio.init(); BS.Audio.setMuted(muted); }); },
-      planeName: function () { return $('btnPlane').textContent; },
-      cyclePlane: function () { $('btnPlane').click(); }
+      planeName: function () { return 'Plane: ' + BS.PLANES[planeIx].name; },
+      cyclePlane: function () { setPlane((planeIx + 1) % BS.PLANES.length); }
     };
   }
   var myFlock4 = 0, SNAP = { s: null };
@@ -716,7 +784,12 @@
       var rwz = BS.World.runway, z0b = BS.World.depRunway ? BS.World.depRunway.zStart : C.start.z;
       BS.BirdUI.update(dt, { player: link ? BS.Birds.players[myFlock4] || BS.Birds.player : BS.Birds.player, plane: s, planeHull: hull, planeHullMax: hullMax, score: birdScore,
         progress: Math.max(0, Math.min(1, (z0b - s.z) / (z0b - rwz.zStart))), cover: hideT > 0 ? (coverKind || 'cloud') : null, species: link ? myFlock4 : myFlock });
-    } else BS.Chase.update(camera, s, dt);
+    } else if (mode === 'menu') menuCamera(dt, now / 1000);
+    else {
+      BS.Chase.update(camera, s, dt);
+      if (mode === 'done') { if (window.innerWidth < window.innerHeight) shiftView(0, -0.22); else shiftView(0.2, 0); }
+      else unshift();
+    }
     if (mode === 'fly' || mode === 'rollout' || mode === 'takeoff') hud();
     renderer.render(scene, camera);
   }
