@@ -492,7 +492,7 @@ window.BS = window.BS || {};
     capability().then(function (ns) {
       if (g !== gen) return;
       if (!ns) return quit(NO_ROOM);
-      return ns.join('birdstrike-' + c.toLowerCase()).then(function (room) {
+      return (WEB ? ns.join('birdstrike-' + c.toLowerCase(), { guest: !hosting }) : ns.join('birdstrike-' + c.toLowerCase())).then(function (room) {
         if (g !== gen) { try { var p = room.leave(); if (p && p.catch) p.catch(function () {}); } catch (e) {} return; }
         link = new Link(room, onPeers);
         step = hosting ? 'host' : 'join'; since = nowMs();
@@ -502,7 +502,9 @@ window.BS = window.BS || {};
     }).catch(function (e) {
       if (g !== gen) return;
       var why = e && (e.code || e.name || e.message) + '';
-      quit(/not_permitted/.test(why) ? NO_ROOM : /limit/.test(why) ? 'Too many rooms are open just now. Close other copies of the game and try again.' : 'Could not reach the room. Check your internet and try again.');
+      quit(why === 'nobody' ? 'Nobody is in room ' + c + '. Check the code, and ask the host to open the game and keep it on screen.' :
+        why === 'blocked' ? 'Found room ' + c + ', but could not connect to the host. Ask them to keep the game open on screen. If it still fails, both use Wi-Fi, not mobile data.' :
+        /not_permitted/.test(why) ? NO_ROOM : /limit/.test(why) ? 'Too many rooms are open just now. Close other copies of the game and try again.' : 'Could not reach the room. Check your internet and try again.');
     });
   }
 
@@ -537,7 +539,7 @@ window.BS = window.BS || {};
     for (; i < SEATS; i++) { li = el('li', 'co-free'); li.appendChild(el('span', '', 'Free seat')); li.appendChild(el('b', '', 'computer birds')); ul.appendChild(li); }
     var st = $('coStatus');
     if (connLost) st.textContent = 'Connection lost. Trying again\u2026';
-    else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : 'You are the pilot. ' + (WEB ? 'Send the link' : 'Read the code out') + ': you need at least one other player.';
+    else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : 'You are the pilot. ' + (WEB ? 'Send the link, then come back here: friends can only join while this is on your screen.' : 'Read the code out: you need at least one other player.');
     else st.textContent = L.p === LOBBY ? 'Waiting for ' + nameOf(known.id) + ' to start the flight.' : L.p === END ? 'Setting up the next round\u2026' : 'Joining the flight\u2026';
     $('coStart').style.display = lead1 ? '' : 'none'; $('coStart').disabled = !others || !!L.x || !!connLost;
     $('coPlane').style.display = lead1 ? '' : 'none'; $('coPlane').textContent = plane;

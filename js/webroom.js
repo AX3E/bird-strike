@@ -7,7 +7,7 @@ window.BS = window.BS || {};
 (function () {
   'use strict';
   var PREFIX = 'bstrk2-', GENS = 5, MAX_PEERS = 8, MAX_MSG = 8000, MAX_STATE = 4096;
-  var SEND_MS = 33, BEAT_MS = 1000, QUIET_MS = 9000, BUSY = 48000, OPEN_MS = 9000;
+  var SEND_MS = 33, BEAT_MS = 1000, QUIET_MS = 9000, BUSY = 48000, OPEN_MS = 9000, FIND_MS = 12000;
   var libWait = null;
 
   function lib() {
@@ -31,7 +31,8 @@ window.BS = window.BS || {};
     for (var k in patch) if (Object.prototype.hasOwnProperty.call(patch, k) && k !== '__proto__') { if (patch[k] === null) delete to[k]; else to[k] = patch[k]; }
   }
 
-  function Room(name, Peer) {
+  // guest: this device was given a code, so somebody must already be there. It never opens the room itself.
+  function Room(name, Peer, guest) {
     var id = newId(), states = {}, cbs = [], peer = null, hub = false, up = null, conns = {}, gen = 0, left = false, run = 0;
     var dirty = null, timer = null, beat = null, firing = false, linked = false, hadOthers = false, lastHeard = 0, ready = null, probe = 0;
     states[id] = {};
@@ -99,14 +100,16 @@ window.BS = window.BS || {};
         p.on('error', function (e) { if (at !== run) return; if (e && e.type === 'unavailable-id') end(ok, false); else end(no, { code: 'upstream_error' }); });
       });
     }
-    // resolves true when connected to that hub, false if nobody answers there
+    // resolves true when connected to that hub, 'absent' if nobody has that address, 'blocked' if somebody has
+    // it but no direct connection opened (their network or ours forbids it, or their game is asleep)
     function call(g) {
       return new Promise(function (ok, no) {
         closePeer(); var at = run, p = peer = new Peer(options()), done = false;
-        var to = setTimeout(function () { end(ok, false); }, OPEN_MS);
+        var to = setTimeout(function () { end(ok, reached ? 'blocked' : 'absent'); }, OPEN_MS), reached = false;
         function end(f, v) { if (done) return; done = true; clearTimeout(to); f(v); }
         p.on('open', function () {
           if (at !== run) return;
+          reached = true;                                    // we got as far as calling them
           var c = p.connect(hubId(g), { reliable: true, serialization: 'raw' });
           c.on('open', function () { if (at === run) send(c, { t: 'hi', id: id, s: states[id] }); });
           c.on('data', function (raw) {
@@ -119,10 +122,10 @@ window.BS = window.BS || {};
             } else if (m.t === 'p' && goodId(m.id) && m.id !== id && plain(m.d)) { states[m.id] = Object.assign({}, states[m.id]); merge(states[m.id], m.d); fire(); }
             else if (m.t === 'gone' && goodId(m.id) && m.id !== id) { delete states[m.id]; fire(); }
           });
-          c.on('close', function () { if (at === run) { end(ok, false); lost(); } });
-          c.on('error', function () { if (at === run) end(ok, false); });
+          c.on('close', function () { if (at === run) { end(ok, 'blocked'); lost(); } });
+          c.on('error', function () { if (at === run) end(ok, 'blocked'); });
         });
-        p.on('error', function (e) { if (at !== run) return; if (e && e.type === 'peer-unavailable') end(ok, false); else if (!up) end(no, { code: 'upstream_error' }); });
+        p.on('error', function (e) { if (at !== run) return; if (e && e.type === 'peer-unavailable') end(ok, 'absent'); else if (!up) end(no, { code: 'upstream_error' }); });
       });
     }
     // Join whoever is there, or become the hub of the first free generation.
@@ -134,10 +137,25 @@ window.BS = window.BS || {};
         return claim(g).then(function (mine) {
           if (mine) return true;
           return call(g).then(function (ok) {
-            if (ok) return true;
+            if (ok === true) return true;
             g = g % GENS + 1;                                // that hub is asleep or gone: try the next one
             return new Promise(function (go) { setTimeout(go, 150 + Math.random() * 350); }).then(step);
           });
+        });
+      }
+      return step();
+    }
+    // A guest looks for the host at every address the room may have moved to, and says what went wrong if it cannot get in.
+    function find() {
+      var t0 = performance.now(), g = 1, blocked = 0;
+      function step() {
+        if (left) return Promise.reject({ code: 'invalid_argument' });
+        return call(g).then(function (r) {
+          if (r === true) return true;
+          if (r === 'blocked' && ++blocked >= 2) throw { code: 'blocked' };
+          if (r !== 'blocked') g = g % GENS + 1;              // blocked: try the same address once more
+          if (performance.now() - t0 > FIND_MS) throw { code: blocked ? 'blocked' : 'nobody' };
+          return new Promise(function (go) { setTimeout(go, 250); }).then(step);
         });
       }
       return step();
@@ -176,11 +194,14 @@ window.BS = window.BS || {};
     function leave() {
       if (left) return Promise.resolve();
       if (up) send(up, { t: 'bye' });
-      left = true; clearInterval(beat); cbs = [];
+      left = true; clearInterval(beat); cbs = []; document.removeEventListener('visibilitychange', wake);
       var p = peer; run++; setTimeout(function () { try { if (p) p.destroy(); } catch (e) {} }, 120);
       return Promise.resolve();
     }
-    ready = settle(1).then(function () {
+    // back from another app: a phone may have dropped the line to the broker, and friends need it to find us
+    function wake() { if (!document.hidden && !left && hub && peer && peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch (e) {} }
+    document.addEventListener('visibilitychange', wake);
+    ready = (guest ? find() : settle(1)).then(function () {
       return {
         name: name,
         presence: function (patch) {
@@ -195,13 +216,13 @@ window.BS = window.BS || {};
         connected: function () { return linked && !left; },
         leave: leave
       };
-    }, function (e) { left = true; clearInterval(beat); closePeer(); throw e; });
+    }, function (e) { left = true; clearInterval(beat); document.removeEventListener('visibilitychange', wake); closePeer(); throw e; });
     this.ready = ready;
     this.debug = function () { return { hub: hub, gen: gen, linked: linked, conns: Object.keys(conns).length, id: id }; };
   }
 
   BS.WebRoom = {
     possible: function () { return !window.claude && 'RTCPeerConnection' in window; },
-    use: function () { return lib().then(function (Peer) { return { join: function (name) { var r = new Room(name, Peer); BS.WebRoom.last = r; return r.ready; } }; }); }
+    use: function () { return lib().then(function (Peer) { return { join: function (name, opts) { var r = new Room(name, Peer, !!(opts && opts.guest)); BS.WebRoom.last = r; return r.ready; } }; }); }
   };
 })();
