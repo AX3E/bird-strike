@@ -581,14 +581,14 @@
     }
   }
 
-  // funny bird calls: the nearest flock squawks, louder and more often the closer it gets
+  // funny bird calls, only while a flock is boosting or attacking: the nearest one squawks, louder and more often the closer it gets
   function squawks(dt) {
     var i;
     callT -= dt;
     if (callT <= 0 && BS.Birds.flocks && BS.Audio.squawk) {
       var nf = null, nd = 520, fl = BS.Birds.flocks;
       for (i = 0; i < fl.length; i++) {
-        if (fl[i].state !== 'approach' && fl[i].state !== 'dive') continue;
+        if (fl[i].state !== 'dive') continue;
         var fd = Math.hypot(fl[i].x - s.x, fl[i].y - s.y, fl[i].z - s.z);
         if (fd < nd) { nd = fd; nf = fl[i]; }
       }
@@ -596,7 +596,7 @@
         var close = 1 - nd / 520;                                // 0 far .. 1 on top of the plane
         safe(function () { BS.Audio.squawk(nf.index % 3, Math.max(0.06, close * close)); });
         callT = 1.1 - 0.85 * close + Math.random() * 0.25;
-      } else callT = 0.3;
+      } else callT = 0.1;
     }
   }
 
