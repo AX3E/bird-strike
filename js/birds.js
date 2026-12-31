@@ -33,14 +33,14 @@ window.BS = window.BS || {};
 
   // ---- dials for flocks steered by people ----
   var P = {
-    speed: 47, diveSpeed: 74,    // cruising and boosting, m/s: always slower than the plane
-    turn: 0.95, climb: 0.75,     // rad/s of turn and of nose up or down at full stick, like the plane
+    speed: 64, diveSpeed: 108,   // cruising and boosting, m/s: slower than the plane (about 75), but a boost runs it down
+    turn: 1.2, climb: 0.95,     // rad/s of turn and of nose up or down at full stick, like the plane
     maxPitch: 0.7, ease: 5,      // steepest climb or dive (radians), and how quickly the flock answers the stick
-    assist: 0.55, assistSteer: 0.22,   // rad/s of help towards the meeting point: hands off, and while steering
-    slowFrom: 230, slowTo: 70, slowBy: 0.28,   // closing in: starts to ease off at the first distance, fully by the second, by this share
-    boostTime: 2.4, boostRefill: 5,    // seconds of boost in a full meter, and seconds to refill it
-    boostTurn: 0.35, boostAssist: 0.8, boostMin: 0.15,   // how much turning and help is left while boosting; least charge to start
-    reach: 1.25, minReach: 6,   // strike radius: share of CFG.hitRadius, and a floor in metres
+    assist: 0.5, assistSteer: 0.4,   // rad/s of help towards the meeting point: hands off, and while steering
+    slowFrom: 230, slowTo: 70, slowBy: 0.22,   // closing in from ahead: starts to ease off at the first distance, fully by the second, by this share
+    boostTime: 3.5, boostRefill: 3.5,    // seconds of boost in a full meter, and seconds to refill it
+    boostTurn: 0.6, boostAssist: 1, boostMin: 0.15,   // how much turning and help is left while boosting; least charge to start
+    reach: 1.45, minReach: 7,   // strike radius: share of CFG.hitRadius, and a floor in metres
     nearDist: 30,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
     waitHit: 4, waitReform: 1, waitScatter: 3.5,     // seconds until the next ambush can launch
@@ -1208,7 +1208,7 @@ window.BS = window.BS || {};
           down(f, 'reform', P.waitReform);
         }
         if (abil) useAbility(f, s);
-        // hold to boost: much faster, but the flock can hardly turn. The meter refills when let go.
+        // hold to boost: much faster than the plane, but the flock turns less. The meter refills when let go.
         if (!boost) pl.spent = false;                        // run dry: let go before the next one
         if (f.state === 'approach' && boost && !pl.spent && !reform && o.boost >= P.boostMin) { f.state = 'dive'; o.phase = 'dive'; }
         else if (f.state === 'dive' && (!boost || o.boost <= 0)) { pl.spent = boost; f.state = 'approach'; o.phase = 'fly'; }
@@ -1227,7 +1227,7 @@ window.BS = window.BS || {};
           cp = Math.cos(pit);
           f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
           // help towards the meeting point: strong with the thumb off, light while steering
-          if (!s.decoy && !pl.passed) chase(f, s, pvx, pvy, pvz, k ? f.speed : P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * (k ? P.boostAssist : 1) * dt);
+          if (!s.decoy) chase(f, s, pvx, pvy, pvz, k ? f.speed : P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * (k ? P.boostAssist : 1) * dt);
         }
         if (sp) f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
       }
@@ -1377,7 +1377,7 @@ window.BS = window.BS || {};
           w.x = num(row[1], -5000, 5000); w.y = num(row[2], -100, 2000); w.z = num(row[3], -12000, 5000);
           k = num(row[4], -7, 7); cp = num(row[5], -1.57, 1.57);
           w.dx = Math.sin(k) * Math.cos(cp); w.dy = Math.sin(cp); w.dz = -Math.cos(k) * Math.cos(cp);
-          w.sp = num(row[6], 0, 120);
+          w.sp = num(row[6], 0, 200);
           w.birds = row.length > 7 ? Math.round(num(row[7], 1, f.birds.length)) : f.birds.length;
           st = STATES[num(row[0], 0, STATES.length - 1)] || 'waiting';
           if (st !== w.st) changeState(f, w, st, s);

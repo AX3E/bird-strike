@@ -7,7 +7,7 @@ window.BS = window.BS || {};
   'use strict';
   var route = [], wi = 0, dodgeT = 0, dodgeDir = 0, dodgeUp = 0, seenT = 0, ignoreT = 0;
   var planT = 0, steer = 0, dodgeLook = 0;                     // look-ahead: how far (rad) to bend the course to stay clear
-  var REACT = 0.45, DODGE_CHANCE = 0.7;         // seconds to notice a flock, and how often it bothers
+  var REACT = 0.6, DODGE_CHANCE = 0.5;         // seconds to notice a flock, and how often it bothers
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 
   function buildRoute() {

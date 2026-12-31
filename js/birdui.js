@@ -362,7 +362,7 @@ window.BS = window.BS || {};
 
   // Where a diving flock should point to meet the plane.
   function leadPoint(p, s) {
-    var sp = p.phase === 'dive' || p.boost > 0.3 ? dial('diveSpeed', 74) : dial('speed', 47), cp = Math.cos(s.pitch || 0);
+    var sp = p.phase === 'dive' || p.boost > 0.3 ? dial('diveSpeed', 108) : dial('speed', 64), cp = Math.cos(s.pitch || 0);
     var vx = Math.sin(s.yaw) * cp * s.speed, vy = Math.sin(s.pitch || 0) * s.speed, vz = -Math.cos(s.yaw) * cp * s.speed;
     var rx = s.x - p.x, ry = s.y - p.y, rz = s.z - p.z;
     var a = vx * vx + vy * vy + vz * vz - sp * sp, b = rx * vx + ry * vy + rz * vz, c = rx * rx + ry * ry + rz * rz;
@@ -431,7 +431,7 @@ window.BS = window.BS || {};
         dx = lead.x - p.x; dy = lead.y - p.y; dz = lead.z - p.z;
         t = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
         lined = lead.ok && (dx * p.dx + dy * p.dy + dz * p.dz) / t > Math.cos(LINED_UP);
-        reach = dial('boostTime', 2.4) * p.boost * 0.92;
+        reach = dial('boostTime', 3.5) * p.boost * 0.92;
         now = lined && lead.t < reach && !o.cover && p.boost > 0.3;
       }
     }
@@ -446,10 +446,10 @@ window.BS = window.BS || {};
     var diving = p.phase === 'dive', q = Math.round(p.fury * 50);
     var gone = p.phase === 'fly' && !!p.why;                 // the plane has gone past
     cls(el.ref, 'now', gone);
-    cls(el.dive, 'now', now && !diving && !gone); cls(el.dive, 'off', !diving && p.boost < dial('boostMin', 0.15));
+    cls(el.dive, 'now', now && !diving); cls(el.dive, 'off', !diving && p.boost < dial('boostMin', 0.15));
     var bq = Math.round(p.boost * 50);
     if (el.meter._q !== bq) { el.meter._q = bq; el.meter.setAttribute('stroke-dasharray', (bq / 50 * 326.7).toFixed(1) + ' 327'); }
-    text(el.diveSub, diving ? 'less turning' : now && !gone ? 'NOW!' : p.boost < dial('boostMin', 0.15) ? 'recharging' : 'hold');
+    text(el.diveSub, diving ? 'less turning' : now ? 'NOW!' : p.boost < dial('boostMin', 0.15) ? 'recharging' : 'hold');
     text(el.abName, A.name);
     text(el.abSub, p.abilityT > 0 ? A.on : ready ? (far ? 'get closer' : 'tap to use') : A.idle);
     cls(el.abil, 'on', p.abilityT > 0); cls(el.abil, 'ready', ready && !far && p.abilityT <= 0);
@@ -475,7 +475,7 @@ window.BS = window.BS || {};
     move(el.mark, x, y);
     text(el.lab, cover ? 'LAST SEEN' : Math.round(dist / 10) * 10 + ' m');
 
-    on = flying && p.phase === 'fly' && !p.why && !cover;
+    on = flying && p.phase === 'fly' && !cover;
     if (on) {
       project(lead.x, lead.y, lead.z);
       on = v.z > 1 && dist > 60;
@@ -500,7 +500,7 @@ window.BS = window.BS || {};
       if (o.cover) a = 'The plane is hidden. Guess where it comes out';
       else if (p.queued) a = p.block ? 'Ready! You launch at lift-off' : 'Launching';
       else a = p.block ? 'The plane is taking off. Pick your spot' : 'Drag the map to pick your ambush';
-    } else if (p.phase === 'fly' && p.why) a = (p.why === 'near' ? 'So close!' : 'Missed!') + ' Re-form when you are ready';
+    } else if (p.phase === 'fly' && p.why) a = (p.why === 'near' ? 'So close!' : 'Missed!') + (now ? ' Boost to catch it!' : ' Turn and chase, or re-form');
     else if (o.cover) a = 'The plane is hidden: you lost sight of it';
     else if (p.phase === 'dive') { a = 'Boosting!'; hot = true; }
     else if (now) { a = 'Boost now!'; hot = true; }
