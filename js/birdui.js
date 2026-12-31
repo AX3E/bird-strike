@@ -43,7 +43,7 @@ window.BS = window.BS || {};
     '.bu-abil svg{position:absolute;inset:0;width:100%;height:100%}',
     '.bu-abil span{position:relative;display:block;padding:0 9px}',
     '.bu-abil.ready{background:#3fd0f0;color:#052a36}.bu-abil.on{background:#F2B134;color:#3b2200}',
-    '.bu-chip{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:rgba(16,35,63,.82);border-radius:14px;padding:8px 14px;font-size:15px;line-height:1.25;text-align:center;max-width:270px;width:max-content}',
+    '.bu-chip{position:absolute;left:calc(50% + 26px);transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:rgba(16,35,63,.82);border-radius:14px;padding:8px 14px;font-size:15px;line-height:1.25;text-align:center;max-width:270px;width:max-content}',
     '.bu-chip small{display:block;font-size:12px;font-weight:700;opacity:.8;margin-top:1px}',
     '.bu-chip.hot{background:#D0533A}',
     '.bu-map{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));border-radius:16px;overflow:hidden;border:3px solid rgba(246,243,234,.85);pointer-events:auto;touch-action:none;cursor:crosshair;background:#2E7FAE}',
@@ -71,7 +71,7 @@ window.BS = window.BS || {};
     '.bu-aim::after{content:"";position:absolute;left:-19px;top:-19px;width:38px;height:38px;border-radius:50%;border:3px solid rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(16,35,63,.5),inset 0 0 0 1px rgba(16,35,63,.5)}',
     '.portrait .bu-hint{right:calc(20px + env(safe-area-inset-right,0px));width:100px;height:100px}',
     '.portrait .bu-zone{left:0;top:130px}',
-    '.portrait .bu-chip{bottom:calc(160px + env(safe-area-inset-bottom,0px))}',
+    '.portrait .bu-chip{left:50%;bottom:calc(160px + env(safe-area-inset-bottom,0px))}',
     '.portrait .bu-go{right:calc(12px + env(safe-area-inset-right,0px));width:92px;height:92px}.portrait .bu-go b{font-size:28px}.portrait .bu-go i{font-size:10px}',
     '@media (max-width:360px){.bu-dive{width:96px;height:96px}.bu-abil{width:76px;height:76px}.bu-btns{gap:8px}.bu-abil b{font-size:11px}}'
   ].join('\n');
@@ -500,7 +500,7 @@ window.BS = window.BS || {};
       if (o.cover) a = 'The plane is hidden. Guess where it comes out';
       else if (p.queued) a = p.block ? 'Ready! You launch at lift-off' : 'Launching';
       else a = p.block ? 'The plane is taking off. Pick your spot' : 'Drag the map to pick your ambush';
-    } else if (p.phase === 'fly' && p.why) a = (p.why === 'near' ? 'So close!' : 'Missed!') + (now ? ' Boost to catch it!' : ' Turn and chase, or re-form');
+    } else if (p.phase === 'fly' && p.why) a = (p.why === 'near' ? 'So close!' : 'Missed!') + (now ? ' Boost now!' : ' Chase or re-form');
     else if (o.cover) a = 'The plane is hidden: you lost sight of it';
     else if (p.phase === 'dive') { a = 'Boosting!'; hot = true; }
     else if (now) { a = 'Boost now!'; hot = true; }
