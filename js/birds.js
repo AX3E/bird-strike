@@ -33,18 +33,17 @@ window.BS = window.BS || {};
 
   // ---- dials for flocks steered by people ----
   var P = {
-    speed: 34, diveSpeed: 58,    // m/s: always slower than the plane
+    speed: 40, diveSpeed: 65,    // m/s: always slower than the plane
     turn: 0.95, climb: 0.75,     // rad/s of turn and of nose up or down at full stick, like the plane
     maxPitch: 0.7, ease: 5,      // steepest climb or dive (radians), and how quickly the flock answers the stick
     assist: 0.55, assistSteer: 0.22,   // rad/s of help towards the meeting point: hands off, and while steering
     home: 0.6, diveSteer: 0.35,  // rad/s in a dive: homing, plus what the stick adds
     diveTime: 2.3,               // seconds a dive lasts: commit too early and it runs out
-    tired: 1.6, tiredSpeed: 22,  // after a dive that ran out: seconds of recovery, and speed
+    tired: 1.6, tiredSpeed: 28,  // after a dive that ran out: seconds of recovery, and speed
     reach: 1.25, minReach: 6,   // strike radius: share of CFG.hitRadius, and a floor in metres
     nearDist: 30,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
-    lost: 2300,                  // metres away = start again
-    waitHit: 4, waitMiss: 2.5, waitScatter: 3.5,     // seconds until the next ambush can launch
+    waitHit: 4, waitReform: 1, waitScatter: 3.5,     // seconds until the next ambush can launch
     safeStart: 3,                // seconds after take-off before a flock may launch
     spotNear: 380, spotFar: 1500, spotSide: 550, spotUp: 15, spotHigh: 95, spotLow: -70,   // the ambush map, metres from the plane
     ceiling: 460,
@@ -1042,16 +1041,16 @@ window.BS = window.BS || {};
     };
   }
   function newInput() {
-    return { x: 0, y: 0, dive: false, ability: false, go: false, pickX: 0, pickY: 0, pickH: 0 };
+    return { x: 0, y: 0, dive: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
   }
-  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, diveT: 0, grow: 0, near: false }; }
+  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, passed: false, diveT: 0, grow: 0, near: false }; }
 
   function resetPlayer(f) {
     var o = f.pl.info, inp = playerInputs[f.index];
     o.phase = 'pick'; o.timer = 0; o.speed = 0; o.birds = o.birdsMax; o.fury = 0.4;
     o.abilityT = 0; o.jam = 0; o.queued = false; o.tired = 0; o.why = ''; o.block = '';
     f.pl.diveT = 0; f.pl.grow = 0; f.pl.near = false;
-    if (inp) { inp.x = 0; inp.y = 0; inp.dive = false; inp.ability = false; inp.go = false; }
+    if (inp) { inp.x = 0; inp.y = 0; inp.dive = false; inp.ability = false; inp.go = false; inp.reform = false; }
     showBirds(f, o.birds);
   }
 
@@ -1148,9 +1147,9 @@ window.BS = window.BS || {};
 
   function updatePlayer(f, dt, t, s, active, pvx, pvy, pvz) {
     var pl = f.pl, o = pl.info, inp = playerInputs[f.index];
-    var ix = unit(inp.x), iy = unit(inp.y), dive = !!inp.dive, abil = !!inp.ability, go = !!inp.go;
-    var fast, turn, relx, rely, relz, dist, d2, r, along, sp, yaw, pit, cp, g, rw, k;
-    inp.dive = false; inp.ability = false; inp.go = false;
+    var ix = unit(inp.x), iy = unit(inp.y), dive = !!inp.dive, abil = !!inp.ability, go = !!inp.go, reform = !!inp.reform;
+    var fast, turn, relx, rely, relz, dist, d2, r, along, sp = 0, yaw, pit, cp, g, rw, k;
+    inp.dive = false; inp.ability = false; inp.go = false; inp.reform = false;
 
     rw = BS.World && BS.World.runway;
     o.block = active ? '' : (rw && s.z < rw.zStart + 1000 ? 'airport' : 'takeoff');
@@ -1180,7 +1179,7 @@ window.BS = window.BS || {};
       o.timer = active ? Math.max(0, P.safeStart - t) : 0;
       if (o.queued && active && o.timer <= 0) {
         o.queued = false; o.phase = 'fly'; o.why = ''; o.timer = 0;
-        pl.near = false; pl.diveT = 0;
+        pl.near = false; pl.passed = false; pl.diveT = 0;
         pl.sx = 0; pl.sy = 0;
         f.speed = P.speed;
         appear(f);
@@ -1204,8 +1203,12 @@ window.BS = window.BS || {};
         startLeaving(f);
         down(f, o.block, 3);
       } else {
+        if (reform) {                                        // the player's call: break off and pick a new spot
+          startMissed(f, relx * Math.cos(s.yaw) + relz * Math.sin(s.yaw));
+          down(f, 'reform', P.waitReform);
+        }
         if (abil) useAbility(f, s);
-        if (dive && f.state === 'approach' && o.tired <= 0) { f.state = 'dive'; o.phase = 'dive'; pl.diveT = P.diveTime; }
+        if (dive && !reform && f.state === 'approach' && o.tired <= 0) { f.state = 'dive'; o.phase = 'dive'; pl.diveT = P.diveTime; }
         fast = o.species === 0 && o.abilityT > 0;
         turn = fast ? P.frenzyTurn : 1;
         if (f.state === 'dive') {
@@ -1219,7 +1222,7 @@ window.BS = window.BS || {};
           sp = P.diveSpeed * (fast ? P.frenzySpeed : 1);
           turnBy(f, pl.sx * P.diveSteer * turn * dt, pl.sy * P.diveSteer * turn * dt);
           if (!s.decoy) chase(f, s, pvx, pvy, pvz, f.speed, P.home * turn * dt);
-        } else {
+        } else if (f.state === 'approach') {
           sp = (o.tired > 0 ? P.tiredSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
           yaw = Math.atan2(f.dx, -f.dz) + pl.sx * P.turn * turn * dt;
           pit = Math.asin(clamp(f.dy, -1, 1));
@@ -1227,9 +1230,9 @@ window.BS = window.BS || {};
           cp = Math.cos(pit);
           f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
           // help towards the meeting point: strong with the thumb off, light while steering
-          if (!s.decoy) chase(f, s, pvx, pvy, pvz, P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * dt);
+          if (!s.decoy && !pl.passed) chase(f, s, pvx, pvy, pvz, P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * dt);
         }
-        f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
+        if (sp) f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
       }
     }
     if (f.state === 'missed') {
@@ -1271,16 +1274,15 @@ window.BS = window.BS || {};
       }
       if (d2 <= P.nearDist * P.nearDist) pl.near = true;
       along = (relx * pvx + rely * pvy + relz * pvz) / (s.speed || 1);
-      if (along < -P.past) {
-        startMissed(f, relx * Math.cos(s.yaw) + relz * Math.sin(s.yaw));
+      if (along > 0 && pl.passed) { pl.passed = false; pl.near = false; o.why = ''; }     // the plane came round again
+      if (along < -P.past && !pl.passed) {                   // gone past: fly on until the player re-forms
+        pl.passed = true;
+        if (f.state === 'dive') { f.state = 'approach'; o.phase = 'fly'; o.timer = 0; }
         if (pl.near) {
           o.fury = Math.min(1, o.fury + P.furyNear);
           if (events.length < 16) events.push({ type: 'near', flock: f.index });
         }
-        down(f, pl.near ? 'near' : 'miss', P.waitMiss);
-      } else if (dist > P.lost) {
-        startMissed(f, 0);
-        down(f, 'lost', P.waitMiss);
+        o.why = pl.near ? 'near' : 'miss';                   // while still flying: the last pass went by
       }
     }
     copyInfo(f, o);
@@ -1330,7 +1332,7 @@ window.BS = window.BS || {};
   // =====================================================================================
   var STATES = ['waiting', 'approach', 'dive', 'hit', 'missed', 'scattered', 'leaving'];
   var PHASES = ['pick', 'fly', 'dive', 'down'];
-  var WHYS = ['', 'hit', 'near', 'miss', 'scatter', 'lost', 'airport', 'takeoff'];
+  var WHYS = ['', 'hit', 'near', 'miss', 'scatter', 'lost', 'airport', 'takeoff', 'reform'];
   var BLOCKS = ['', 'takeoff', 'airport'];
 
   function r1(v) { return Math.round(v * 10) / 10; }

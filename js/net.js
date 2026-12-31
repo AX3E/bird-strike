@@ -77,7 +77,7 @@ window.BS = window.BS || {};
   var inFlight = false, asPilot = false, flewAt = 0, flewAs = -1, resultK = -1, wantNext = false, nextAt = 0, missing = 0, notSeated = 0;
   var connLost = 0, connBack = 0, toldLost = false;
   var tally = {}, seen = {}, evs = [], evN = 0, sendN = 0, flockSig = '';
-  var F = null, birdN = 0, counts = { k: -1, d: 0, a: 0, g: 0 }, sentI = '', evSeen = -1, inbox = [];
+  var F = null, birdN = 0, counts = { k: -1, d: 0, a: 0, g: 0, r: 0 }, sentI = '', evSeen = -1, inbox = [];
   var debug = { sends: 0, maxBytes: 0, errors: 0 };
 
   // ---- sending ----------------------------------------------------------------
@@ -322,7 +322,7 @@ window.BS = window.BS || {};
       if (!inFlight || fl !== flewAs) {                                          // starting, arriving mid-flight, or re-seated after a drop-out
         flewAs = fl;
         F = null; evSeen = -1; inbox.length = 0; sentI = '';
-        if (counts.k !== L.k) counts = { k: L.k, d: 0, a: 0, g: 0 };
+        if (counts.k !== L.k) counts = { k: L.k, d: 0, a: 0, g: 0, r: 0 };
         inFlight = true; asPilot = false; flewAt = t; show('');
         game.startBird(fl);
       }
@@ -396,11 +396,12 @@ window.BS = window.BS || {};
       var m = members[L.o[i]], e = dest[L.f[i]]; if (!m || !e || L.f[i] < 0) continue;
       var I = m.I && m.I.k === L.k && !m.hid ? m.I : null;
       e.x = I ? I.x : 0; e.y = I ? I.y : 0; if (!I) continue;
-      var q = seen[m.id] || (seen[m.id] = { d: 0, a: 0, g: 0 });
+      var q = seen[m.id] || (seen[m.id] = { d: 0, a: 0, g: 0, r: 0 });
       e.pickX = I.px; e.pickY = I.py; e.pickH = I.ph;
       if (I.d > q.d) { q.d = I.d; e.dive = true; }
       if (I.a > q.a) { q.a = I.a; e.ability = true; }
       if (I.g > q.g) { q.g = I.g; e.go = true; }
+      if (I.r > q.r) { q.r = I.r; e.reform = true; }
     }
   }
   // points for the person steering this flock; returns their name, or null if it is the computer's
@@ -437,9 +438,9 @@ window.BS = window.BS || {};
   // ---- the bird's side -----------------------------------------------------------
   function sendInput(g) {
     if (!inFlight || asPilot || !g) return;
-    var act = g.dive || g.ability || g.go;
-    if (g.dive) counts.d++; if (g.ability) counts.a++; if (g.go) counts.g++;
-    var I = { k: counts.k, x: r2(num(g.x, -1, 1)), y: r2(num(g.y, -1, 1)), d: counts.d, a: counts.a, g: counts.g, px: r2(num(g.pickX, -1, 1)), py: r2(num(g.pickY, -1, 1)), ph: r2(num(g.pickH, -1, 1)) };
+    var act = g.dive || g.ability || g.go || g.reform;
+    if (g.dive) counts.d++; if (g.ability) counts.a++; if (g.go) counts.g++; if (g.reform) counts.r++;
+    var I = { k: counts.k, x: r2(num(g.x, -1, 1)), y: r2(num(g.y, -1, 1)), d: counts.d, a: counts.a, g: counts.g, r: counts.r, px: r2(num(g.pickX, -1, 1)), py: r2(num(g.pickY, -1, 1)), ph: r2(num(g.pickH, -1, 1)) };
     var sig = JSON.stringify(I); if (sig === sentI) return;
     sentI = sig; put({ I: I }); if (act) flush(true);
   }
@@ -456,7 +457,7 @@ window.BS = window.BS || {};
   function reset() {
     gen++; if (link) link.leave();
     link = null; step = 'off'; members = {}; me.id = null; mine = {}; dirty = {}; isDirty = false; known = null; resendAt = 0; missing = 0; notSeated = 0;
-    connLost = 0; connBack = 0; toldLost = false; wantNext = false; nextAt = 0; resultK = -1; F = null; tally = {}; seen = {}; counts = { k: -1, d: 0, a: 0, g: 0 };
+    connLost = 0; connBack = 0; toldLost = false; wantNext = false; nextAt = 0; resultK = -1; F = null; tally = {}; seen = {}; counts = { k: -1, d: 0, a: 0, g: 0, r: 0 };
   }
   function quit(msg) { var was = inFlight; inFlight = false; asPilot = false; flockSig = ''; wait(false); reset(); game.stop(was); $('menu').style.display = 'none'; show('entry'); say(msg || ''); }
 
