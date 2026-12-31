@@ -1107,6 +1107,7 @@ window.BS = window.BS || {};
   }
 
   /* ------------------------------------------------------------------ per-frame */
+  var small = 1;
   function clampAbs(v, m) { return v < -m ? -m : (v > m ? m : v); }
 
   function update(s, dt) {
@@ -1116,6 +1117,8 @@ window.BS = window.BS || {};
     group.rotation.y = -s.yaw;
     group.rotation.x = s.pitch;
     group.rotation.z = -s.roll;
+    small += ((s.small || 1) - small) * (1 - Math.exp(-7 * dt));   // the Mini plane ability shrinks it
+    group.scale.setScalar(small);
     group.updateMatrixWorld(true);
     animT += dt;
 
@@ -1182,7 +1185,7 @@ window.BS = window.BS || {};
       shadow.visible = group.visible && q > 0.02;
       shadow.position.set(s.x, gy + 0.35, s.z);
       shadow.rotation.y = -s.yaw;
-      var sc = 0.6 + 0.4 * q, cr = Math.cos(s.roll);
+      var sc = (0.6 + 0.4 * q) * small, cr = Math.cos(s.roll);
       shadow.scale.set(sc * shadowSX * (0.25 + 0.75 * (cr < 0 ? -cr : cr)), sc * shadowSY, 1);
       shadow.material.opacity = 0.34 * q;
     }

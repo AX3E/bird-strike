@@ -953,10 +953,10 @@ window.BS = window.BS || {};
         if (!active) {
           startLeaving(f);
         } else if (f.state === 'approach') {
-          chase(f, s, pvx, pvy, pvz, f.speed, APPROACH_TURN * dt);
+          chase(f, s, pvx, pvy, pvz, f.speed * api.slow, APPROACH_TURN * dt);
         } else {
           f.speed += (cfg('diveSpeed', 58) - f.speed) * Math.min(1, 4 * dt);
-          chase(f, s, pvx, pvy, pvz, f.speed, DIVE_TURN * dt);
+          chase(f, s, pvx, pvy, pvz, f.speed * api.slow, DIVE_TURN * dt);
         }
       }
       if (f.state === 'missed') {
@@ -967,9 +967,10 @@ window.BS = window.BS || {};
         f.spread += (2.2 - f.spread) * Math.min(1, 2 * dt);
       }
 
-      f.x += f.dx * f.speed * dt;
-      f.y += f.dy * f.speed * dt;
-      f.z += f.dz * f.speed * dt;
+      along = f.speed * api.slow * dt;
+      f.x += f.dx * along;
+      f.y += f.dy * along;
+      f.z += f.dz * along;
 
       g = groundAt(f.x, f.z);
       if (f.state === 'dive') { if (f.y < g + 2) f.y = g + 2; }
@@ -1280,7 +1281,7 @@ window.BS = window.BS || {};
         if (f.state === 'approach' || f.state === 'dive') {
           k = f.state === 'dive';
           o.boost = clamp(o.boost + (k ? -dt / P.boostTime : dt / P.boostRefill), 0, 1);
-          sp = (k ? P.flyers[o.species].dive : P.flyers[o.species].speed) * (fast ? P.frenzySpeed : 1) * (1 - P.climbCost * f.dy);
+          sp = (k ? P.flyers[o.species].dive : P.flyers[o.species].speed) * (fast ? P.frenzySpeed : 1) * (1 - P.climbCost * f.dy) * api.slow;
           // ease off close to the plane, so there is time to line up the last part
           if (!pl.passed) sp *= 1 - P.slowBy * clamp((P.slowFrom - Math.sqrt((f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y) + (f.z - s.z) * (f.z - s.z))) / (P.slowFrom - P.slowTo), 0, 1);
           if (k) turn *= P.boostTurn;
@@ -1316,7 +1317,7 @@ window.BS = window.BS || {};
 
     if (f.state === 'approach' || f.state === 'dive') {
       d2 = sweep(f, relx, rely, relz);
-      r = Math.max(P.minReach, cfg('hitRadius', 9) * P.reach) * (0.8 + 0.2 * o.birds / o.birdsMax);
+      r = Math.max(P.minReach * api.small, cfg('hitRadius', 9) * P.reach) * (0.8 + 0.2 * o.birds / o.birdsMax);
       if (o.species === 2 && o.abilityT > 0) r *= P.heavyReach;
       if (s.decoy) d2 = Infinity;                            // the plane is hidden: nothing there to hit
       if (d2 <= r * r) {
@@ -1406,7 +1407,7 @@ window.BS = window.BS || {};
         continue;
       }
       row = [STATES.indexOf(f.state), r1(f.x), r1(f.y), r1(f.z), r2(Math.atan2(f.dx, -f.dz)),
-        r2(Math.asin(clamp(f.dy, -1, 1))), Math.round(f.speed), f.bodies.count];
+        r2(Math.asin(clamp(f.dy, -1, 1))), Math.round(f.pl ? f.speed : f.speed * api.slow), f.bodies.count];
       if (f.pl) {
         o = f.pl.info;
         row.push(PHASES.indexOf(o.phase), r1(o.timer), r2(o.fury), r1(o.abilityT), r1(o.jam), r2(o.boost),
@@ -1572,6 +1573,8 @@ window.BS = window.BS || {};
   api.takeEvents = takeEvents;
   api.threats = threats;
   api.spotFor = spotFor;             // (plane, pickX, pickY, out) -> out {x,y,z}
+  api.slow = 1;                      // below 1 while the pilot's Slow birds ability is on
+  api.small = 1;                     // below 1 while the plane is shrunk: lowers the smallest strike radius too
   api.viewFlock = -1;                // the flock this screen follows: drawn without a marker ring
   api.dials = P;
   // co-op

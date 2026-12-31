@@ -10,10 +10,12 @@
   var planeIx = 1, hull = 12, hullMax = 12;
   var baseDrag = C.dragK, baseHit = C.hitRadius, lowF = 0, highF = 0;   // low flying: less drag, harder to hit
   var rollT = 0, shieldT = 0, dodges = 0;   // barrel-roll dodge and ring shield
-  var boostT = 0, baseThrust = C.thrust, BOOST_TIME = 4;      // ring power-ups: shield, speed boost, air burst
-  var RING_POWER = ['shield', 'boost', 'burst'];
+  var boostT = 0, baseThrust = C.thrust, BOOST_TIME = 4;      // ring power-ups, dealt from a shuffled bag so they keep changing
+  var RING_POWER = ['shield', 'boost', 'burst', 'ghost', 'repair', 'slow', 'mini', 'smoke'];   // sent by number in co-op: only add at the end
+  var GHOST_POWER = 6, REPAIR = 0.3, SLOW_TIME = 6, SLOW = 0.45, MINI_TIME = 7, MINI = 0.4, SMOKE_TIME = 5, SMOKE_RANGE = 320;
+  var slowT = 0, miniT = 0, smokeT = 0, bag = [];
   var SHIELD_TIME = 5, BURST_RANGE = 180, SPIN_TIME = 0.9, spinT = 0, power = null, wantPower = false, closeShaves = 0;
-  var POWER_NAME = { shield: 'SHIELD', boost: 'BOOST', burst: 'AIR BURST' };
+  var POWER_NAME = { shield: 'SHIELD', boost: 'BOOST', burst: 'AIR BURST', ghost: 'GHOST', repair: 'REPAIR', slow: 'SLOW BIRDS', mini: 'MINI PLANE', smoke: 'SMOKE' };
   var role = 'pilot', myFlock = 0, birdScore = 0, nearMiss = 0, myStrikes = 0, myBumps = 0;   // 'birds' = play as a flock against the computer pilot
   var FLOCK_NAMES = ['Seagulls', 'Galahs', 'Pelicans'];
   // Co-op over the network: null = solo, 'pilot' = this device flies and runs the rules while people steer flocks,
@@ -118,7 +120,7 @@
   var PAINT = [['#F7F7F2', '#E23A2E'], ['#1C2C5E', '#F2B632'], ['#0F8F8C', '#FF8A2A']];
   var HOW = {
     pilot: [['Steer', 'Right thumb. Pull down to climb.'], ['Thrust', 'Left levers. Push up to take off.'], ['Barrel roll', 'Hold the stick right over. Birds cannot hit you mid-roll.'],
-      ['Rings', 'Each one gives a random ability you can use once.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
+      ['Rings', 'Each gives a random ability to use once: shield, boost, air burst, ghost, repair, slow birds or mini plane. Smoke joins in when friends are the birds.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
       ['Fly low', 'You go faster and birds miss more.'], ['Land', 'Ease the thrust back for the runway.'], ['Keyboard', 'Arrows steer, R and F thrust, Space ability.']],
     birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb. Pull down to climb.'], ['Boost', 'Hold it to fly much faster, but you turn a little wider. It recharges when you let go.'],
       ['Ability', 'Fury fills as you attack, then powers your flock\u2019s ability.'], ['Re-form', 'Missed? Tap RE-FORM to start a new ambush.']]
@@ -246,6 +248,7 @@
     }
     C.dragK = baseDrag; C.hitRadius = baseHit; C.thrust = baseThrust; boostT = 0; lowF = 0; highF = 0;
     rollT = 0; shieldT = 0; dodges = 0; skimT = 0; landedOn = 'runway'; hardLanding = false;
+    slowT = 0; miniT = 0; smokeT = 0; powerDials();
     closeShaves = 0; spinT = 0; power = null; wantPower = false; if (BS.PowerFX) BS.PowerFX.reset(); $('abil').style.display = 'none';
     birdScore = 0; nearMiss = 0; myStrikes = 0; myBumps = 0;
     BS.Birds.computer = !link || !!BS.Net.computerBirds;          // co-op: only friends' flocks, unless the pilot adds the rest
@@ -326,12 +329,58 @@
     }
   }
 
+  // the next ability out of the bag. Smoke only blinds people, and the computer pilot spends its ability at once,
+  // so each is skipped when it would do nothing.
+  function dealPower() {
+    var i, j, k, p;
+    for (k = 0; k < 2; k++) {
+      for (i = bag.length - 1; i >= 0; i--) {
+        p = bag[i];
+        if (p === 'smoke' && !birdMode() && !(link && linkFlocks.length)) continue;
+        if (p === 'repair' && birdMode() && hull >= hullMax && engines() === 2) continue;
+        bag.splice(i, 1); return p;
+      }
+      bag = RING_POWER.slice();
+      for (i = bag.length - 1; i > 0; i--) { j = Math.floor(Math.random() * (i + 1)); p = bag[i]; bag[i] = bag[j]; bag[j] = p; }
+    }
+    return 'shield';
+  }
+  // pass the running abilities on to the birds and the plane model
+  function powerDials() {
+    BS.Birds.slow = slowT > 0 ? SLOW : 1; BS.Birds.small = miniT > 0 ? MINI : 1;
+    if (s) s.small = miniT > 0 ? MINI : 1;
+  }
+  // start the clock of a timed ability: on the pilot's device, and on a friend's when it hears about it
+  function startTimed(p) {
+    if (p === 'slow') slowT = SLOW_TIME; else if (p === 'mini') miniT = MINI_TIME; else if (p === 'smoke') smokeT = SMOKE_TIME;
+  }
+  function timedPowers(dt) {
+    if (slowT > 0) slowT -= dt; if (miniT > 0) miniT -= dt; if (smokeT > 0) smokeT -= dt;
+    if (mode !== 'fly') slowT = miniT = smokeT = 0;
+    powerDials();
+    if (!BS.PowerFX || !BS.PowerFX.smoke) return;
+    var blind = 0, p = smokeT > 0 && birdView() ? (link ? BS.Birds.players[myFlock4] : BS.Birds.player) : null;
+    if (p && (p.phase === 'fly' || p.phase === 'dive')) {        // thick up close, thinning out to the edge of its range
+      blind = Math.max(0, Math.min(0.94, 1.5 * (1 - Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z) / SMOKE_RANGE)));
+    }
+    BS.PowerFX.smoke(dt, s, smokeT > 0, blind);
+  }
+
   // spend the stored ring power-up
   function usePower() {
     var p = power; power = null; if (!p) return;
     if (link) BS.Net.event('power', RING_POWER.indexOf(p));
     if (p === 'shield') { shieldT = SHIELD_TIME; toast('SHIELD UP', 1.2); snd('ring'); }
     else if (p === 'boost') { boostT = BOOST_TIME; toast('SPEED BOOST', 1.2); snd('whoosh'); }
+    else if (p === 'ghost') { hideT = Math.max(hideT, GHOST_POWER); toast('GHOST: birds cannot see you', 1.4); snd('whoosh'); }
+    else if (p === 'repair') {
+      var dead = engines() < 2, fix = Math.min(hullMax - hull, Math.ceil(hullMax * REPAIR));
+      hull += fix; s.engL = s.engR = true; if (splatT > 0.6) splatT = 0.6;
+      toast(dead ? 'REPAIRED: engines back on' : fix ? 'REPAIRED +' + fix : 'ALREADY IN TOP SHAPE', 1.4); snd('ring');
+    }
+    else if (p === 'slow') { startTimed(p); toast('SLOW BIRDS', 1.2); snd('whoosh'); }
+    else if (p === 'mini') { startTimed(p); toast('MINI PLANE: hard to hit', 1.4); snd('whoosh'); }
+    else if (p === 'smoke') { startTimed(p); toast('SMOKE SCREEN', 1.2); snd('whoosh'); }
     else {
       var hr = C.hornRadius; C.hornRadius = BURST_RANGE; var blown = BS.Birds.horn(s); C.hornRadius = hr;
       BS.Chase.shake(0.5); snd('whoosh'); toast(blown ? 'AIR BURST x' + blown : 'AIR BURST: none in range', 1.2);
@@ -347,6 +396,9 @@
     else if (power) { name = POWER_NAME[power]; sub = 'tap to use'; }
     else if (shieldT > 0) { name = Math.ceil(shieldT) + 's'; sub = 'shield'; live = 'shield'; }
     else if (boostT > 0) { name = Math.ceil(boostT) + 's'; sub = 'boost'; live = 'boost'; }
+    else if (miniT > 0) { name = Math.ceil(miniT) + 's'; sub = 'mini plane'; live = 'mini'; }
+    else if (slowT > 0) { name = Math.ceil(slowT) + 's'; sub = 'slow birds'; live = 'slow'; }
+    else if (smokeT > 0) { name = Math.ceil(smokeT) + 's'; sub = 'smoke'; live = 'smoke'; }
     else { name = 'EMPTY'; sub = 'fly through a ring'; }
     bp.classList.toggle('ready', !!power && spinT <= 0); bp.classList.toggle('cool', !power && !live);
     if (bp.firstElementChild.textContent !== name) bp.firstElementChild.textContent = name;
@@ -541,7 +593,7 @@
     else if (e.type === 'dodge') { if (me) { snd('whoosh'); toast(e.b ? 'Its shield held' : 'It rolled clear', 1.2); } }
     else if (e.type === 'near') { if (me) toast('SO CLOSE! +3', 1); }
     else if (e.type === 'engine') snd('engineFail');
-    else if (e.type === 'power') { snd('whoosh'); if (RING_POWER[e.a] === 'burst' && BS.PowerFX) BS.PowerFX.burst(s, BURST_RANGE); toast('The pilot used ' + (POWER_NAME[RING_POWER[e.a]] || 'a power-up'), 1.2); }
+    else if (e.type === 'power') { snd('whoosh'); if (RING_POWER[e.a] === 'burst' && BS.PowerFX) BS.PowerFX.burst(s, BURST_RANGE); startTimed(RING_POWER[e.a]); toast(RING_POWER[e.a] === 'slow' ? 'The pilot slowed all the birds' : 'The pilot used ' + (POWER_NAME[RING_POWER[e.a]] || 'a power-up'), 1.2); }
   }
 
   // Ground roll and lift-off. Kept simple on purpose: accelerate, steer a little, pull back to rotate.
@@ -607,7 +659,7 @@
     if (boostT > 0) boostT -= dt;
     C.thrust = baseThrust * (boostT > 0 ? 2 : 1);
     C.dragK = baseDrag * (1 - 0.24 * lowF) * (boostT > 0 ? 0.72 : 1);
-    C.hitRadius = baseHit * (1 - 0.45 * lowF + 0.4 * highF);
+    C.hitRadius = baseHit * (1 - 0.45 * lowF + 0.4 * highF) * (miniT > 0 ? MINI : 1);
     var prevZ = s.z, prevX = s.x, prevY = s.y;
     BS.Flight.step(s, input, dt);
     t += dt; airT += dt;
@@ -627,7 +679,7 @@
           ringsHit++; ringHit[i] = true; score += C.score.ring; W.markRing(i, true);
           if (power) toast('RING +' + C.score.ring + ': use your ' + POWER_NAME[power] + ' first', 1.5);
           else {                                                       // a random ability, kept until the pilot uses it
-            power = RING_POWER[Math.floor(Math.random() * RING_POWER.length)]; spinT = SPIN_TIME;
+            power = dealPower(); spinT = SPIN_TIME;
             toast('RING +' + C.score.ring, 1);
           }
           if (birdMode()) usePower();                                  // the computer pilot uses it straight away
@@ -776,6 +828,7 @@
       if (endT <= 0) { var p = finish.pending; finish(p.ok, p.why); }
     }
     if (link === 'pilot') shareFlight();
+    timedPowers(dt);
     if (splatT > 0) { splatT -= dt; if (splatT <= 0.6) $('splat').style.opacity = 0; }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
     BS.World.update(dt, now / 1000);
@@ -800,7 +853,7 @@
   }
 
   // debug handle for testing and tuning from the console
-  BS.Game = { get state() { return s; }, get mode() { return mode; }, get planeIndex() { return planeIx; }, get role() { return role; }, get link() { return link; }, get hull() { return hull; }, get score() { return score; }, get birdScore() { return birdScore; }, hit: birdHit, begin: begin, crash: crash };
+  BS.Game = { get state() { return s; }, get mode() { return mode; }, get planeIndex() { return planeIx; }, get role() { return role; }, get link() { return link; }, get hull() { return hull; }, get score() { return score; }, get birdScore() { return birdScore; }, give: function (p) { power = p; spinT = 0; }, get powers() { return { held: power, slow: slowT, mini: miniT, smoke: smokeT, hide: hideT }; }, hit: birdHit, begin: begin, crash: crash };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
