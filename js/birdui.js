@@ -240,7 +240,7 @@ window.BS = window.BS || {};
     n = d / JOY;
     if (n < DEAD) { joyX = 0; joyY = 0; return; }
     m = (n - DEAD) / (1 - DEAD) / d;
-    joyX = dx * m; joyY = dy * m;                            // screen down = pulled back = climb, like the pilot's stick
+    joyX = dx * m; joyY = dy * m;                            // screen down is positive; get() turns it round
   }
   function joyUp() {
     joyId = null; joyX = 0; joyY = 0;
@@ -274,10 +274,9 @@ window.BS = window.BS || {};
   // Buttons are true for one call only; the same object is reused.
   function get() {
     var kx = axis('ArrowRight', 'KeyD', 'ArrowLeft', 'KeyA'), ky = axis('ArrowDown', 'KeyS', 'ArrowUp', 'KeyW');
-    var inv = BS.Input && BS.Input.invert;
     var tl = joyId === null && tilting();                    // a thumb on the stick wins
     out.x = kx || (tl ? tilt.x : joyX);
-    out.y = clamp((ky || (tl ? tilt.y : joyY)) * (inv ? -1 : 1), -1, 1);
+    out.y = clamp(ky ? -ky : tl ? tilt.y : -joyY, -1, 1);    // birds: up is up, whatever the plane's stick setting
     out.boost = boostId !== null || !!keys.Space; out.ability = pAbil; out.go = pGo; out.reform = pRef;
     out.pickX = pickX; out.pickY = pickY; out.pickH = pickH;
     pAbil = pGo = pRef = false;

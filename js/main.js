@@ -110,7 +110,7 @@
     pilot: [['Steer', 'Right thumb. Pull down to climb.'], ['Thrust', 'Left levers. Push up to take off.'], ['Barrel roll', 'Hold the stick right over. Birds cannot hit you mid-roll.'],
       ['Rings', 'Each one gives a random ability you can use once.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
       ['Fly low', 'You go faster and birds miss more.'], ['Land', 'Ease the thrust back for the runway.'], ['Keyboard', 'Arrows steer, R and F thrust, Space ability.']],
-    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb turns your flock. On the web version you can tilt your phone instead.'], ['Boost', 'Hold it to fly much faster, but you can hardly turn. It recharges when you let go.'],
+    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb. Push up to climb. On the web version you can tilt your phone instead.'], ['Boost', 'Hold it to fly much faster, but you can hardly turn. It recharges when you let go.'],
       ['Ability', 'Fury fills as you attack, then powers your flock\u2019s ability.'], ['Re-form', 'Missed? Tap RE-FORM to start a new ambush.']]
   };
   function save(key, v) { safe(function () { localStorage.setItem('birdstrike-' + key, v); }); }
