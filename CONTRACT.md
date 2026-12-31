@@ -15,7 +15,7 @@ File ownership. Edit only your own files. If you need a change elsewhere, put it
 ## BS.Birds (BIRDS owns). Existing API stays unchanged: init reset update(dt,t,s,active)->hits horn nearest flocks
 Flock index i has species i % 3: 0 magpie (menu calls it "Seagulls"; keep the index), 1 galah, 2 pelican.
 - setPlayers(list): flock indices steered by people, [] = none. setPlayer(i): setPlayers(i < 0 ? [] : [i]).
-- playerInputs: object keyed by flock index, each { x, y, dive, ability, go, pickX, pickY }. x/y are -1..1 steering (y>0 climbs).
+- playerInputs: object keyed by flock index, each { x, y, dive, ability, go, pickX, pickY }. x/y are -1..1 steering (y>0 climbs; BirdUI applies the pull or push stick setting).
   dive/ability/go are true on the frame pressed; update() consumes and clears them. pickX/pickY -1..1 choose the ambush spot.
 - playerInput: the entry of the first player flock (null if none). main.js copies BS.BirdUI.get() onto it each frame.
 - players: object keyed by flock index of live info: { index, species, phase: 'pick'|'fly'|'dive'|'down', timer, x,y,z, dx,dy,dz,

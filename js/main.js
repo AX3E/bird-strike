@@ -120,7 +120,7 @@
     pilot: [['Steer', 'Right thumb. Pull down to climb.'], ['Thrust', 'Left levers. Push up to take off.'], ['Barrel roll', 'Hold the stick right over. Birds cannot hit you mid-roll.'],
       ['Rings', 'Each one gives a random ability you can use once.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
       ['Fly low', 'You go faster and birds miss more.'], ['Land', 'Ease the thrust back for the runway.'], ['Keyboard', 'Arrows steer, R and F thrust, Space ability.']],
-    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb. Push up to climb.'], ['Boost', 'Hold it to fly much faster, but you can hardly turn. It recharges when you let go.'],
+    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb. Pull down to climb.'], ['Boost', 'Hold it to fly much faster, but you can hardly turn. It recharges when you let go.'],
       ['Ability', 'Fury fills as you attack, then powers your flock\u2019s ability.'], ['Re-form', 'Missed? Tap RE-FORM to start a new ambush.']]
   };
   function save(key, v) { safe(function () { localStorage.setItem('birdstrike-' + key, v); }); }
@@ -167,7 +167,7 @@
     $('setTitle').textContent = on ? 'How to fly' : 'Settings'; $('setCard').classList.toggle('wide', on);
     each('howRoles', function (b, i) { press1(b, (howRole === 'birds') === !!i); });
     $('howBody').innerHTML = HOW[howRole].map(function (h) {
-      return '<div><dt>' + h[0] + '</dt><dd>' + (h[0] === 'Steer' && howRole === 'pilot' && BS.Input.invert ? 'Right thumb. Push up to climb.' : h[1]) + '</dd></div>';
+      return '<div><dt>' + h[0] + '</dt><dd>' + (h[0] === 'Steer' && BS.Input.invert ? 'Right thumb. Push up to climb.' : h[1]) + '</dd></div>';
     }).join('');
   }
   // show what is picked, everywhere it is shown

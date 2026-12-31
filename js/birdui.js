@@ -213,7 +213,7 @@ window.BS = window.BS || {};
     n = d / JOY;
     if (n < DEAD) { joyX = 0; joyY = 0; return; }
     m = (n - DEAD) / (1 - DEAD) / d;
-    joyX = dx * m; joyY = dy * m;                            // screen down is positive; get() turns it round
+    joyX = dx * m; joyY = dy * m;                            // screen down = stick pulled back = climb
   }
   function joyUp() {
     joyId = null; joyX = 0; joyY = 0;
@@ -248,7 +248,8 @@ window.BS = window.BS || {};
   function get() {
     var kx = axis('ArrowRight', 'KeyD', 'ArrowLeft', 'KeyA'), ky = axis('ArrowDown', 'KeyS', 'ArrowUp', 'KeyW');
     out.x = kx || joyX;
-    out.y = clamp(ky ? -ky : -joyY, -1, 1);    // birds: up is up, whatever the plane's stick setting
+    out.y = clamp(ky || joyY, -1, 1);                        // same as the plane: pull down to climb,
+    if (BS.Input && BS.Input.invert && out.y) out.y = -out.y;    // or push up to climb if that is the player's stick setting
     out.boost = boostId !== null || !!keys.Space; out.ability = pAbil; out.go = pGo; out.reform = pRef;
     out.pickX = pickX; out.pickY = pickY; out.pickH = pickH;
     pAbil = pGo = pRef = false;
