@@ -64,7 +64,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
   <button id="btnQuit" aria-label="Quit to menu"><svg aria-hidden="true"><use href="#i-close"/></svg><span>Quit?</span></button>
   <div class="pill"><small>SCORE</small><span id="hScore">0</span></div>
   <div class="pill"><small>RINGS</small><span id="hRings">0/6</span></div>
-  <div class="pill"><small>HULL</small><span id="hHull"></span></div>
+  <div class="pill"><small>HEALTH</small><span id="hHull"></span></div>
   <div id="prog"><b></b></div>
   <div class="pill inst-dup"><small>SPD</small><span id="hSpd">0</span></div>
   <div class="pill inst-dup"><small>ALT</small><span id="hAlt">0</span></div>
@@ -325,6 +325,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
       <button class="go" id="coStart">Start flight</button>
       <div class="acts">
         <button class="opt" id="coPlane"></button>
+        <button class="opt" id="coAi" aria-pressed="false"></button>
         <button class="opt" id="coFlock"></button>
         <button class="opt" id="coLeave">Leave</button>
       </div>

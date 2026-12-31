@@ -7,7 +7,7 @@
   var renderer, scene, camera, s;
   var mode = 'menu';            // menu | takeoff | fly | rollout | ending | done
   var ROTATE = 48, lastWarn = '', airT = 0;   // lift-off speed (m/s)
-  var planeIx = 1, hull = 3, hullMax = 3;
+  var planeIx = 1, hull = 12, hullMax = 12;
   var baseDrag = C.dragK, baseHit = C.hitRadius, lowF = 0, highF = 0;   // low flying: less drag, harder to hit
   var rollT = 0, shieldT = 0, dodges = 0;   // barrel-roll dodge and ring shield
   var boostT = 0, baseThrust = C.thrust, BOOST_TIME = 4;      // ring power-ups: shield, speed boost, air burst
@@ -256,6 +256,7 @@
     rollT = 0; shieldT = 0; dodges = 0; skimT = 0; landedOn = 'runway'; hardLanding = false;
     closeShaves = 0; spinT = 0; power = null; wantPower = false; if (BS.PowerFX) BS.PowerFX.reset(); $('abil').style.display = 'none';
     birdScore = 0; nearMiss = 0; myStrikes = 0; myBumps = 0;
+    BS.Birds.computer = !link || !!BS.Net.computerBirds;          // co-op: only friends' flocks, unless the pilot adds the rest
     if (link && BS.Birds.setPlayers) BS.Birds.setPlayers(linkFlocks);
     else if (BS.Birds.setPlayer) BS.Birds.setPlayer(birdMode() ? myFlock : -1);
     if (BS.AutoPilot) BS.AutoPilot.reset();
@@ -307,34 +308,26 @@
     snd('hit', typeof ev.flock === 'number' ? ev.flock % 3 : undefined);
     var side = Math.random() < 0.5 ? -1 : 1;
     BS.Flight.shove(s, side * 9, -6, 0, side * 1.5, -0.3);      // every hit jolts the plane
-    var r = Math.random(), n = engines();
-    // each flock has a speciality: 0 magpies shove, 1 galahs splat, 2 pelicans go for an engine
-    var kind = typeof ev.flock === 'number' ? ev.flock % 3 : -1;
-    if (Math.random() < 0.6) { if (kind === 0) r = 0.8; else if (kind === 1) r = 0.4; else if (kind === 2) r = 0.1; }
-    if (ev.heavy) r = Math.min(r, 0.6);                          // a pelican's heavy hit always does damage
-    if (kind === 0 && r >= 0.62) {                               // magpie swoop: a hard shove down and sideways
-      bumps++;
-      BS.Flight.shove(s, side * 38, -30, 0, side * 4, -1.2);
-      if (mine) myBumps++; score4('bu', 5); tell('bump');
-      snd('bump'); return toast('MAGPIE SWOOP!' + tag, 1.2);
-    }
-    if (r >= 0.62) {                                             // a glancing bump: knocked about, no hull damage
-      bumps++;
-      BS.Flight.shove(s, side * 30, -22, 0, side * 3.4, -0.9);
-      if (mine) myBumps++; score4('bu', 5); tell('bump');
-      snd('bump'); return toast('BUMPED!' + tag, 1.2);
-    }
-    birdHits++; hull -= ev.heavy && hull > 2 ? 2 : 1;            // heavy costs an extra point, but never the last one
+    var n = engines(), kind = typeof ev.flock === 'number' ? ev.flock % 3 : 0;
+    // every hit costs health. Each flock also has a speciality:
+    // 0 seagulls knock the plane about, 1 galahs blind the pilot, 2 pelicans hit hardest and can stop an engine
+    birdHits++; hull = Math.max(0, hull - (ev.heavy ? C.heavyDamage : C.birdDamage[kind]));
     if (mine) myStrikes++;
     score4('st', 15 + (hull <= 0 ? 40 : 0)); tell('strike', hull);
     if (hull <= 0) return crash('One bird strike too many: the ' + BS.PLANES[planeIx].name + ' could not take any more.');
-    if (r < 0.28 && (n === 2 || (n === 1 && Math.random() < 0.25))) {
+    var lucky = Math.random() < 0.65;                            // the speciality does not come off every time
+    if (kind === 0 && lucky) {
+      bumps++;
+      BS.Flight.shove(s, side * 38, -30, 0, side * 4, -1.2);
+      if (mine) myBumps++; score4('bu', 5); tell('bump');
+      snd('bump'); toast('SEAGULL SWOOP!' + tag, 1.2);
+    } else if (kind === 1 && lucky) {
+      splat(); snd('splat'); toast('SPLAT!' + tag, 1.4);
+    } else if (kind === 2 && (ev.heavy || Math.random() < 0.4) && (n === 2 || (n === 1 && Math.random() < 0.25))) {
       var left = n === 2 ? Math.random() < 0.5 : s.engL;
       if (left) s.engL = false; else s.engR = false;
       snd('engineFail'); tell('engine');
       toast(engines() === 0 ? 'BOTH ENGINES OUT: GLIDE!' : (left ? 'LEFT' : 'RIGHT') + ' ENGINE OUT!' + tag, 2.2);
-    } else if (r < 0.48) {
-      splat(); snd('splat'); toast('SPLAT!' + tag, 1.4);
     } else {
       BS.Flight.shove(s, side * 18, -14, 0, side * 2.2, -0.6);
       toast('BIRD STRIKE!' + tag, 1.4);
@@ -409,7 +402,7 @@
       if (smooth) rows.push(['Smooth touchdown', S.smooth]);
       var sys = engines() + (splatT <= 0 ? 1 : 0);
       if (sys) rows.push([sys + ' of 3 systems working', sys * S.system]);
-      if (hull > 0) rows.push(['Hull points left: ' + hull, hull * S.system]);
+      if (hull > 0) rows.push(['Health left: ' + hull + ' of ' + hullMax, Math.ceil(hull / hullMax * 3) * S.system]);
     }
     if (closeShaves) rows.push(['Close shaves: ' + closeShaves, closeShaves * 5]);
     if (dodges) rows.push(['Birds dodged: ' + dodges, dodges * 5]);
@@ -417,7 +410,7 @@
     if (birdMode()) {
       rows = [['Strikes by your flock: ' + myStrikes, myStrikes * 15], ['Bumps: ' + myBumps, myBumps * 5], ['Near misses: ' + nearMiss, nearMiss * 3]];
       if (!ok) rows.push(['Plane brought down', birdScore - myStrikes * 15 - myBumps * 5 - nearMiss * 3 > 0 ? 40 : 0]);
-      rows.push(['Plane hull left', hull + ' of ' + hullMax]);
+      rows.push(['Plane health left', hull + ' of ' + hullMax]);
       why = ok ? 'The plane made it to the runway. Ambush it earlier next time.' : 'The plane is down. ' + why;
     }
     if (link === 'pilot') return finishLinked(ok, why, rows);
@@ -725,7 +718,7 @@
         if (s.speed > C.maxLandSpeed * 1.45) return crash('Far too fast to land. Pull the thrust levers back on approach.');
         smooth = onStrip && sink <= C.smoothSink;
         landedOn = onStrip ? 'runway' : 'grass';
-        if (sink > C.maxSink && hull > 1) { hull--; hardLanding = true; }
+        if (sink > C.maxSink && hull > 2) { hull -= 2; hardLanding = true; }
         mode = 'rollout'; s.onGround = true; s.roll *= 0.3;
         BS.Atmos.touchdown(s); BS.Chase.shake(sink * 0.12);
         safe(function () { BS.Audio.land(); BS.Audio.stallWarn(false); }); snd('brake');
@@ -767,8 +760,7 @@
   function hud() {
     $('hScore').textContent = birdView() ? birdScore : score;
     $('hRings').textContent = ringsHit + '/' + BS.World.rings.length;
-    var hp = ''; for (var q = 0; q < hullMax; q++) hp += q < hull ? '\u25CF' : '\u25CB';
-    $('hHull').textContent = hp; $('hHull').style.color = hull <= 1 ? '#ff7b63' : '';
+    $('hHull').textContent = hull + '/' + hullMax; $('hHull').style.color = hull <= hullMax * 0.3 ? '#ff7b63' : '';
     $('hSpd').textContent = Math.round(s.speed * 3.6);
     $('hAlt').textContent = Math.max(0, Math.round(s.y - Math.max(BS.World.heightAt(s.x, s.z), 0) - C.wheelHeight));
     $('hEngL').className = 'eng' + (s.engL ? '' : ' dead');

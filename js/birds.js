@@ -926,6 +926,7 @@ window.BS = window.BS || {};
     for (i = 0; i < n; i++) {
       f = flocks[i];
       if (f.pl) { updatePlayer(f, dt, t, s, active, pvx, pvy, pvz); continue; }
+      if (!api.computer) { if (f.state !== 'waiting') hide(f, 'waiting', 0); continue; }   // co-op with friends' flocks only
 
       if (f.state === 'waiting') {
         if (active) {
@@ -1501,6 +1502,7 @@ window.BS = window.BS || {};
   api.setPlayers = setPlayers;
   api.setPlayer = setPlayer;
   api.players = players;
+  api.computer = true;           // false: flocks nobody steers stay away
   api.playerInputs = playerInputs;
   Object.defineProperty(api, 'player', { enumerable: true, get: firstPlayer });
   Object.defineProperty(api, 'playerInput', { enumerable: true, get: function () { return playerList.length ? playerInputs[playerList[0]] : null; } });

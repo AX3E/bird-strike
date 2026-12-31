@@ -160,7 +160,7 @@ window.BS = window.BS || {};
     f.yaw = S[8]; f.pitch = S[9]; f.roll = S[10]; f.rollVel = num(S[11], -12, 12); f.pitchVel = num(S[12], -6, 6);
     f.speed = num(S[13], 0, 300); f.throttle = num(S[14], 0, 1);
     var b = S[15] | 0; f.engL = !!(b & 1); f.engR = !!(b & 2); f.flaps = !!(b & 4); f.gearDown = !!(b & 8); f.onGround = !!(b & 16); f.rolling = !!(b & 32);
-    f.hull = num(S[16], 0, 9) | 0; f.hullMax = num(S[17], 1, 9) | 0; f.score = num(S[18], 0, 99999) | 0;
+    f.hull = num(S[16], 0, 99) | 0; f.hullMax = num(S[17], 1, 99) | 0; f.score = num(S[18], 0, 99999) | 0;
     f.passed = S[19] | 0; f.hit = S[20] | 0; f.hide = num(S[21], 0, 60); f.shield = num(S[22], 0, 60); f.boost = num(S[23], 0, 60);
     f.cover = COVER[S[24] | 0] || null; f.plane = num(S[25], 0, 2) | 0; f.livery = num(S[26], 0, 9) | 0; f.stall = num(S[27], 0, 1);
     f.at = t;
@@ -181,7 +181,7 @@ window.BS = window.BS || {};
   }
   function readResult(R, k) {
     if (!R || typeof R !== 'object' || R.k !== k || !Array.isArray(R.b)) return null;
-    var out = { k: k, ok: !!R.ok, why: cleanText(R.w, 160), total: num(R.t, 0, 99999) | 0, rings: num(R.g, 0, 99) | 0, hull: num(R.h, 0, 9) | 0, hullMax: num(R.m, 1, 9) | 0,
+    var out = { k: k, ok: !!R.ok, why: cleanText(R.w, 160), total: num(R.t, 0, 99999) | 0, rings: num(R.g, 0, 99) | 0, hull: num(R.h, 0, 99) | 0, hullMax: num(R.m, 1, 99) | 0,
       pilotId: isId(R.i) ? R.i : null, pilot: cleanText(R.n, 12) || 'Pilot', colour: isInt(R.c, 0, COLOURS.length - 1) ? R.c : 0, birds: [] };
     for (var i = 0; i < R.b.length && i < 6; i++) {
       var b = R.b[i]; if (!Array.isArray(b) || !isInt(b[3], 0, FLOCKS - 1)) continue;
@@ -524,11 +524,13 @@ window.BS = window.BS || {};
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function dot(c) { var d = el('i', 'co-dot'); d.style.background = COLOURS[c][1]; return d; }
 
-  var lobbySig = '';
+  var lobbySig = '', aiBirds = false, aiSent = false;     // may the computer fly the empty seats? The pilot decides, the next pilot inherits it
+  function shareAi() { if (aiSent !== aiBirds) { aiSent = aiBirds; put({ ab: aiBirds ? 1 : 0 }); flush(true); } }
   function drawLobby() {
     if (view !== 'lobby' || !known || !known.L) return;
     var L = known.L, lead1 = known.id === me.id, others = activeFlocks().length, i, id, plane = game.planeName(), mineAt = L.o.indexOf(me.id);
-    var sig = [code, lead1, L.p, L.x, L.o, L.f, others, plane, !!connLost, me.id, L.o.map(function (q) { return nameOf(q) + colourOf(q) + (members[q] && members[q].hid ? 'h' : ''); })].join('|');
+    if (lead1) shareAi(); else if (members[known.id]) aiBirds = members[known.id].raw.ab === 1;
+    var sig = [code, aiBirds, lead1, L.p, L.x, L.o, L.f, others, plane, !!connLost, me.id, L.o.map(function (q) { return nameOf(q) + colourOf(q) + (members[q] && members[q].hid ? 'h' : ''); })].join('|');
     if (sig === lobbySig) return; lobbySig = sig;
     $('coCodeBig').textContent = code;
     var ul = $('coList'); ul.textContent = '';
@@ -538,13 +540,14 @@ window.BS = window.BS || {};
       li.appendChild(who); li.appendChild(el('b', '', (L.f[i] < 0 ? 'Pilot' : FLOCK_NAMES[L.f[i]]) + (members[id] && members[id].hid ? ', away' : '')));
       ul.appendChild(li);
     }
-    for (; i < SEATS; i++) { li = el('li', 'co-free'); li.appendChild(el('span', '', 'Free seat')); li.appendChild(el('b', '', 'computer birds')); ul.appendChild(li); }
+    for (; i < SEATS; i++) { li = el('li', 'co-free'); li.appendChild(el('span', '', 'Free seat')); li.appendChild(el('b', '', aiBirds ? 'computer birds' : 'empty')); ul.appendChild(li); }
     var st = $('coStatus');
     if (connLost) st.textContent = 'Connection lost. Trying again\u2026';
     else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : WEB ? 'Send the link, then come back here while your friends join.' : 'You are the pilot. Read the code out: you need at least one other player.';
     else st.textContent = L.p === LOBBY ? 'Waiting for ' + nameOf(known.id) + ' to start the flight.' : L.p === END ? 'Setting up the next round\u2026' : 'Joining the flight\u2026';
     $('coStart').style.display = lead1 ? '' : 'none'; $('coStart').disabled = !others || !!L.x || !!connLost;
     $('coPlane').style.display = lead1 ? '' : 'none'; $('coPlane').textContent = plane;
+    $('coAi').style.display = lead1 && L.o.length < SEATS ? '' : 'none'; $('coAi').textContent = 'Computer birds: ' + (aiBirds ? 'on' : 'off'); $('coAi').setAttribute('aria-pressed', aiBirds);
     $('coFlock').style.display = lead1 || mineAt < 0 ? 'none' : ''; if (mineAt >= 0 && L.f[mineAt] >= 0) $('coFlock').textContent = 'Flock: ' + FLOCK_NAMES[L.f[mineAt]] + (L.o.length < SEATS ? ' (change)' : '');
     $('coFlock').disabled = L.o.length >= SEATS;
   }
@@ -578,7 +581,7 @@ window.BS = window.BS || {};
     function add(c, label, val, head) { var li = el('li', head ? 'co-head' : ''), s = el('span'); if (c >= 0) s.appendChild(dot(c)); s.appendChild(el('span', '', label)); li.appendChild(s); li.appendChild(el('b', '', val)); ul.appendChild(li); }
     ul.textContent = '';
     add(R.colour, 'Pilot: ' + R.pilot + (R.pilotId === me.id ? ' (you)' : ''), R.total + '', true);
-    add(-1, 'Rings ' + R.rings + ' of ' + BS.World.rings.length + ', hull ' + R.hull + ' of ' + R.hullMax, '');
+    add(-1, 'Rings ' + R.rings + ' of ' + BS.World.rings.length + ', health ' + R.hull + ' of ' + R.hullMax, '');
     var sum = 0; R.birds.forEach(function (b) { sum += b.score; });
     if (R.birds.length > 1) add(-1, 'All birds together', sum + '', true);
     R.birds.forEach(function (b) {
@@ -616,6 +619,7 @@ window.BS = window.BS || {};
     $('coLeave').addEventListener('click', function () { quit(''); close(); });
     $('coStart').addEventListener('click', function () { game.unlock(); startFlight(); });
     $('coPlane').addEventListener('click', function () { game.cyclePlane(); drawLobby(); });
+    $('coAi').addEventListener('click', function () { aiBirds = !aiBirds; shareAi(); drawLobby(); });
     $('coFlock').addEventListener('click', changeFlock);
     $('netWaitLeave').addEventListener('click', function () { quit('You left the room.'); });
     document.addEventListener('visibilitychange', function () { if (link) { put({ h: document.hidden ? 1 : null }); flush(true); } });
@@ -633,6 +637,7 @@ window.BS = window.BS || {};
     nameAt: function (flock) { var id = atFlock(flock); return id ? nameOf(id) : null; },
     // bird
     sendInput: sendInput, flight: flight, events: function () { return inbox.length ? inbox.splice(0) : null; },
+    get computerBirds() { return aiBirds; },
     flockOwner: function (f) { var L = known && known.L, i = L ? L.f.indexOf(f) : -1; return i >= 0 ? nameOf(L.o[i]) : null; },
     // tests
     debug: debug, get state() { return { step: step, view: view, code: code, id: me.id, notice: notice, known: known, inFlight: inFlight, asPilot: asPilot, members: Object.keys(members).length, mine: mine, tally: tally }; }
