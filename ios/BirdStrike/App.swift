@@ -24,7 +24,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
     }
-    func sceneDidBecomeActive(_ scene: UIScene) { UIApplication.shared.isIdleTimerDisabled = true }   // tilt play has no touches
+    func sceneDidBecomeActive(_ scene: UIScene) { UIApplication.shared.isIdleTimerDisabled = true }
     func sceneWillResignActive(_ scene: UIScene) { UIApplication.shared.isIdleTimerDisabled = false }
 }
 
@@ -87,11 +87,5 @@ final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if url.host == home.host && url.path.hasPrefix("/bird-strike") { return decisionHandler(.allow) }
         if action.navigationType == .linkActivated, url.scheme == "https" { UIApplication.shared.open(url) }
         decisionHandler(.cancel)
-    }
-
-    // Tilt steering: the game asks when it is needed, and only the game's own site gets it.
-    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        decisionHandler(origin.host == home.host ? .grant : .deny)
     }
 }

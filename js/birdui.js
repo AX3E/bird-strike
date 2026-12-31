@@ -191,34 +191,6 @@ window.BS = window.BS || {};
       else if (c === 'Enter' || c === 'NumpadEnter') pGo = true;
     }
   }
-  // ---- tilt steering: lean the phone like a steering wheel, tip its top towards you to climb ----
-  // Works from which way is up in the phone's own frame, so it is steady in any screen rotation.
-  var TILT_X = 0.42, TILT_Y = 0.32, TILT_DEAD = 0.05;        // radians for full steering, and ignored near the middle
-  var tilt = { want: false, live: 0, x: 0, y: 0, roll: 0, tip: 0, base: null, asked: false };
-  function tiltPossible() { return !window.claude && 'DeviceOrientationEvent' in window && (navigator.maxTouchPoints || 0) > 0; }
-  function onTilt(e) {
-    if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
-    var b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
-    var a = (screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : window.orientation || 0) * Math.PI / 180;
-    var ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g), c = Math.cos(a), s = Math.sin(a);
-    var right = ux * c - uy * s, up = ux * s + uy * c;
-    tilt.roll = Math.atan2(-right, Math.sqrt(up * up + uz * uz)); tilt.tip = Math.atan2(uz, up); tilt.live = performance.now();
-    if (tilt.base === null) tilt.base = tilt.tip;
-    tilt.x = ease1(tilt.roll, TILT_X); tilt.y = ease1(wrap(tilt.base - tilt.tip), TILT_Y);
-  }
-  function ease1(v, full) { var n = Math.abs(v); return n < TILT_DEAD ? 0 : clamp((n - TILT_DEAD) / (full - TILT_DEAD), 0, 1) * (v < 0 ? -1 : 1); }
-  function setTilt(on) {                                     // call from a click: iPhones ask for permission
-    tilt.want = !!on && tiltPossible();
-    window.removeEventListener('deviceorientation', onTilt); tilt.live = 0; tilt.x = tilt.y = 0;
-    if (tilt.want) window.addEventListener('deviceorientation', onTilt);
-  }
-  function askTilt() {
-    var D = window.DeviceOrientationEvent;
-    if (!tilt.want || tilt.asked || !D || typeof D.requestPermission !== 'function') return;
-    tilt.asked = true;
-    try { D.requestPermission().catch(function () { tilt.asked = false; }); } catch (e) { tilt.asked = false; }
-  }
-  function tilting() { return tilt.want && performance.now() - tilt.live < 600; }
 
   function axis(a, b, c, d) { return (keys[a] || keys[b] ? 1 : 0) - (keys[c] || keys[d] ? 1 : 0); }
 
@@ -275,9 +247,8 @@ window.BS = window.BS || {};
   // Buttons are true for one call only; the same object is reused.
   function get() {
     var kx = axis('ArrowRight', 'KeyD', 'ArrowLeft', 'KeyA'), ky = axis('ArrowDown', 'KeyS', 'ArrowUp', 'KeyW');
-    var tl = joyId === null && tilting();                    // a thumb on the stick wins
-    out.x = kx || (tl ? tilt.x : joyX);
-    out.y = clamp(ky ? -ky : tl ? tilt.y : -joyY, -1, 1);    // birds: up is up, whatever the plane's stick setting
+    out.x = kx || joyX;
+    out.y = clamp(ky ? -ky : -joyY, -1, 1);    // birds: up is up, whatever the plane's stick setting
     out.boost = boostId !== null || !!keys.Space; out.ability = pAbil; out.go = pGo; out.reform = pRef;
     out.pickX = pickX; out.pickY = pickY; out.pickH = pickH;
     pAbil = pGo = pRef = false;
@@ -288,7 +259,7 @@ window.BS = window.BS || {};
   function follow(p) {                                       // note phase changes as soon as the camera or HUD sees them
     cur = p || null;
     var ph = cur ? cur.phase : '';
-    if (ph !== phaseWas) { if (ph === 'fly' && phaseWas !== 'dive') tilt.base = null; phaseWas = ph; phaseT = 0; }
+    if (ph !== phaseWas) { phaseWas = ph; phaseT = 0; }
   }
 
   // =====================================================================================
@@ -444,7 +415,6 @@ window.BS = window.BS || {};
         now = lined && lead.t < reach && !o.cover && p.boost > 0.3;
       }
     }
-    if (flying) text(el.hint, tilting() ? 'TILT' : 'STEER');
     if (flying) buttons(p, dist, now, reach);
     markers(p, sp, o.cover, flying, now, onMap, dist);
     chip(p, o, now, lined, onMap, portrait);
@@ -633,5 +603,5 @@ window.BS = window.BS || {};
     c.moveTo(x - 8, y - 3); c.quadraticCurveTo(x - 3, y - 5, x, y + 3); c.quadraticCurveTo(x + 3, y - 5, x + 8, y - 3); c.stroke();
   }
 
-  BS.BirdUI = { setTilt: setTilt, askTilt: askTilt, tiltPossible: tiltPossible, init: init, setVisible: setVisible, reset: reset, cameraSnap: cameraSnap, get: get, stick: out, camera: camera, update: update };
+  BS.BirdUI = { init: init, setVisible: setVisible, reset: reset, cameraSnap: cameraSnap, get: get, stick: out, camera: camera, update: update };
 })();
