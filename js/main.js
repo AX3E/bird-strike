@@ -77,6 +77,15 @@
     $('btnFly').addEventListener('click', begin);
     $('btnAgain').addEventListener('click', function () { if (linkedResult) BS.Net.next(); else begin(); });
     $('btnMenu').addEventListener('click', toMenu);
+    var quitT = 0;                                             // two taps, so a stray thumb cannot end a flight
+    function calmQuit() { clearTimeout(quitT); $('btnQuit').classList.remove('ask'); $('btnQuit').setAttribute('aria-label', 'Quit to menu'); }
+    $('btnQuit').addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    $('btnQuit').addEventListener('click', function () {
+      this.blur();
+      if (!this.classList.contains('ask')) { this.classList.add('ask'); this.setAttribute('aria-label', 'Tap again to quit'); quitT = setTimeout(calmQuit, 3000); return; }
+      calmQuit(); $('toast').style.opacity = 0;
+      if (link) BS.Net.leave(); else { endLink(); toMenu(); }
+    });
     safe(function () { var v = localStorage.getItem('birdstrike-plane'); if (v !== null) planeIx = +v || 0; });
     safe(function () { livery = +(localStorage.getItem('birdstrike-livery') || 0) || 0; });
     safe(function () { role = localStorage.getItem('birdstrike-role') === 'birds' ? 'birds' : 'pilot'; myFlock = Math.abs(+localStorage.getItem('birdstrike-flock') || 0) % 3 | 0; });

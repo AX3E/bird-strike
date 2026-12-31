@@ -33,10 +33,11 @@ window.BS = window.BS || {};
 
   // ---- dials for flocks steered by people ----
   var P = {
-    speed: 40, diveSpeed: 66,    // cruising and boosting, m/s: always slower than the plane
+    speed: 47, diveSpeed: 74,    // cruising and boosting, m/s: always slower than the plane
     turn: 0.95, climb: 0.75,     // rad/s of turn and of nose up or down at full stick, like the plane
     maxPitch: 0.7, ease: 5,      // steepest climb or dive (radians), and how quickly the flock answers the stick
     assist: 0.55, assistSteer: 0.22,   // rad/s of help towards the meeting point: hands off, and while steering
+    slowFrom: 230, slowTo: 70, slowBy: 0.28,   // closing in: starts to ease off at the first distance, fully by the second, by this share
     boostTime: 2.4, boostRefill: 5,    // seconds of boost in a full meter, and seconds to refill it
     boostTurn: 0.35, boostAssist: 0.8, boostMin: 0.15,   // how much turning and help is left while boosting; least charge to start
     reach: 1.25, minReach: 6,   // strike radius: share of CFG.hitRadius, and a floor in metres
@@ -1217,6 +1218,8 @@ window.BS = window.BS || {};
           k = f.state === 'dive';
           o.boost = clamp(o.boost + (k ? -dt / P.boostTime : dt / P.boostRefill), 0, 1);
           sp = (k ? P.diveSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
+          // ease off close to the plane, so there is time to line up the last part
+          if (!pl.passed) sp *= 1 - P.slowBy * clamp((P.slowFrom - Math.sqrt((f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y) + (f.z - s.z) * (f.z - s.z))) / (P.slowFrom - P.slowTo), 0, 1);
           if (k) turn *= P.boostTurn;
           yaw = Math.atan2(f.dx, -f.dz) + pl.sx * P.turn * turn * dt;
           pit = Math.asin(clamp(f.dy, -1, 1));

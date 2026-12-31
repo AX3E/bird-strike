@@ -26,6 +26,9 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
 <style>
 #hud{position:fixed;left:0;right:0;top:0;display:none;gap:8px;align-items:center;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));pointer-events:none;font-weight:700}
 #hud .pill{background:rgba(16,35,63,.72);border-radius:999px;padding:6px 12px;font-size:15px;white-space:nowrap}
+#btnQuit{position:relative;z-index:6;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:transparent;flex:none;height:44px;min-width:44px;margin:-6px 0;padding:0 10px;border-radius:22px;background:rgba(16,35,63,.72);color:#F6F3EA;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:800;font-size:15px}
+#btnQuit svg{width:20px;height:20px}#btnQuit span{display:none}#btnQuit.ask{background:var(--red);padding:0 16px}#btnQuit.ask svg{display:none}#btnQuit.ask span{display:inline}
+#hud{z-index:6}
 #hud .pill small{font-weight:600;opacity:.75;font-size:11px;letter-spacing:.06em;margin-right:5px}
 #hud .eng{display:inline-block;width:11px;height:11px;border-radius:50%;background:#58c66b;margin-left:4px;vertical-align:middle}
 #hud .eng.dead{background:var(--red)}
@@ -58,6 +61,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
 @media (max-width:560px){#hud .pill{font-size:12px;padding:5px 8px}#hud .hide-s{display:none}}
 </style>
 <div id="hud">
+  <button id="btnQuit" aria-label="Quit to menu"><svg aria-hidden="true"><use href="#i-close"/></svg><span>Quit?</span></button>
   <div class="pill"><small>SCORE</small><span id="hScore">0</span></div>
   <div class="pill"><small>RINGS</small><span id="hRings">0/6</span></div>
   <div class="pill"><small>HULL</small><span id="hHull"></span></div>

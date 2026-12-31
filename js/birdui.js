@@ -362,7 +362,7 @@ window.BS = window.BS || {};
 
   // Where a diving flock should point to meet the plane.
   function leadPoint(p, s) {
-    var sp = p.phase === 'dive' || p.boost > 0.3 ? dial('diveSpeed', 66) : dial('speed', 40), cp = Math.cos(s.pitch || 0);
+    var sp = p.phase === 'dive' || p.boost > 0.3 ? dial('diveSpeed', 74) : dial('speed', 47), cp = Math.cos(s.pitch || 0);
     var vx = Math.sin(s.yaw) * cp * s.speed, vy = Math.sin(s.pitch || 0) * s.speed, vz = -Math.cos(s.yaw) * cp * s.speed;
     var rx = s.x - p.x, ry = s.y - p.y, rz = s.z - p.z;
     var a = vx * vx + vy * vy + vz * vz - sp * sp, b = rx * vx + ry * vy + rz * vz, c = rx * rx + ry * ry + rz * rz;
