@@ -38,9 +38,9 @@ window.BS = window.BS || {};
     // just keeps up with the plane (about 75), so a miss is not the end of the chase, and a boost runs it down. turn = how tightly a bank turns.
     // maxBank = the steepest lean (radians), at full stick: they never roll over.
     flyers: [
-      { speed: 84, dive: 124, rollRate: 2.4, pitchRate: 1.3, maxPitch: 1, maxBank: 1.15, turn: 4.6 },      // magpie: quick and nimble
-      { speed: 81, dive: 120, rollRate: 2.1, pitchRate: 1.15, maxPitch: 1, maxBank: 1.1, turn: 4 },      // galah: the all-rounder
-      { speed: 78, dive: 116, rollRate: 1.65, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1, turn: 3.4 }         // pelican: big, slow and steady
+      { speed: 84, dive: 124, rollRate: 2.4, pitchRate: 1.3, maxPitch: 1, maxBank: 1.15, turn: 5.8 },      // magpie: quick and nimble
+      { speed: 81, dive: 120, rollRate: 2.1, pitchRate: 1.15, maxPitch: 1, maxBank: 1.1, turn: 5 },      // galah: the all-rounder
+      { speed: 78, dive: 116, rollRate: 1.65, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1, turn: 4.4 }         // pelican: big, slow and steady
     ],
     stick: 8,                    // how quickly the flock takes up the stick
     climbCost: 0.2,              // share of speed lost in a vertical climb, and gained in a dive
