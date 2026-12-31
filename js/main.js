@@ -120,7 +120,7 @@
   var PAINT = [['#F7F7F2', '#E23A2E'], ['#1C2C5E', '#F2B632'], ['#0F8F8C', '#FF8A2A']];
   var HOW = {
     pilot: [['Steer', 'Right thumb. Pull down to climb.'], ['Thrust', 'Left levers. Push up to take off.'], ['Barrel roll', 'Hold the stick right over. Birds cannot hit you mid-roll.'],
-      ['Rings', 'Each gives a random ability to use once: shield, boost, air burst, ghost, repair, slow birds or mini plane. Smoke joins in when friends are the birds.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
+      ['Rings', '14 rings, in new spots every match. Each gives a random ability to use once: shield, boost, air burst, ghost, repair, slow birds or mini plane. Smoke joins in when friends are the birds.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
       ['Fly low', 'You go faster and birds miss more.'], ['Land', 'Ease the thrust back for the runway.'], ['Keyboard', 'Arrows steer, R and F thrust, Space ability.']],
     birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb. Pull down to climb.'], ['Boost', 'Hold it to fly much faster, but you turn a little wider. It recharges when you let go.'],
       ['Ability', 'Fury fills as you attack, then powers your flock\u2019s ability.'], ['Re-form', 'Missed? Tap RE-FORM to start a new ambush.']]
@@ -241,6 +241,7 @@
 
   function resetFlight() {
     s = BS.Flight.createState();
+    if (BS.Rings) safe(function () { BS.Rings.deal(link ? BS.Net.matchSeed : Math.floor(Math.random() * 4294967296)); });   // new spots each match
     var dep = BS.World.depRunway;
     if (dep) {                     // parked at the start of the departure runway
       s.x = (dep.x0 + dep.x1) / 2; s.z = dep.zStart - 30; s.y = dep.y + C.wheelHeight;
@@ -682,7 +683,7 @@
             power = dealPower(); spinT = SPIN_TIME;
             toast('RING +' + C.score.ring, 1);
           }
-          if (birdMode()) usePower();                                  // the computer pilot uses it straight away
+          if (birdMode() && ringsHit % 2) usePower();                  // the computer pilot uses one at every other ring, to stay catchable
           safe(function () { BS.Audio.ring(); });
         } else { W.markRing(i, false); snd('ringMiss'); toast('Missed', 0.8); }
       }

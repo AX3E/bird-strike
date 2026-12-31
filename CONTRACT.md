@@ -38,6 +38,10 @@ Ambush map (drag to pick, then GO), thumb steering, DIVE button, ability button 
 Abilities by species: 0 magpie frenzy (short burst of speed and tighter turning), 1 galah screech (jams the pilot's roll/shield briefly),
 2 pelican heavy hit (next strike is worse: hits.heavy = true on the event). Keep them short and fair.
 
+## BS.Rings (js/rings.js): deal(seed) moves the rings before each flight. Same seed, same places
+Co-op uses BS.Net.matchSeed (room code + flight number), so nothing is sent. Placement uses BS.Obstacles.room, which must never depend on the clock.
+World.rings keeps its order (first met first). At most 23 rings: they travel as bits.
+
 ## BS.Obstacles (OBSTACLES owns): hooks are already in main.js
 init(scene) reset() update(dt, t)  list: read-only array of { kind, x, y, z, r } for tests
 check(px, py, pz, s) -> null | { hit: true, why: 'You flew into a wind turbine.' } | { near: true } ; swept from previous position to s.

@@ -637,6 +637,12 @@ window.BS = window.BS || {};
     nameAt: function (flock) { var id = atFlock(flock); return id ? nameOf(id) : null; },
     // bird
     sendInput: sendInput, flight: flight, events: function () { return inbox.length ? inbox.splice(0) : null; },
+    // the same number on every device in the room, and a new one each flight: decides where the rings go
+    get matchSeed() {
+      var h = 2166136261, str = code + ':' + (known && known.L ? known.L.k : 0), i;
+      for (i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+      return h >>> 0;
+    },
     get computerBirds() { return aiBirds; },
     flockOwner: function (f) { var L = known && known.L, i = L ? L.f.indexOf(f) : -1; return i >= 0 ? nameOf(L.o[i]) : null; },
     // tests

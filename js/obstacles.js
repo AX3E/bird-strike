@@ -1,6 +1,6 @@
 // Bird Strike concept: obstacles along the course. Sea stacks, rock arches, tethered balloons, wind
 // turbines, a tall ship, a crane, radio masts, power lines and a cable car.
-// They flank the ring line rather than block it: the straight line from ring to ring, the bridge, the
+// They flank the ring line rather than block it: the line from ring to ring (js/rings.js deals rings that keep clear), the bridge, the
 // valley centreline and both runway approaches stay open, and cutting a corner or running wide is
 // what gets you in trouble. Collision is capsules only; every mesh is decoration built to match.
 window.BS = window.BS || {};
@@ -587,8 +587,33 @@ window.BS = window.BS || {};
     return best;
   }
 
+  // Like clearance, but allows for everywhere the moving parts can reach, so the answer never depends
+  // on the clock. Used to place the rings, which must come out the same on every device.
+  function room(x, y, z) {
+    var best = 200, i, j, g, dy;
+    for (i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o.kind === 'balloon') {                          // drifts about its home: treat it as a fat column
+        dy = Math.max(0, y - (o.home[1] + 25));
+        g = Math.hypot(x - o.home[0], dy, z - o.home[2]) - 33;
+        if (g < best) best = g;
+        continue;
+      }
+      if (o.kind === 'turbine') { g = Math.hypot(x - o.hub[0], y - o.hub[1], z - o.hub[2]) - o.blade - 2; if (g < best) best = g; }
+      var dx = x - o.x, dz = z - o.z, lim = o.r + best + 12; dy = y - o.y;
+      if (dx * dx + dy * dy + dz * dz > lim * lim) continue;
+      for (j = 0; j < o.parts.length; j++) {
+        var c = o.parts[j];
+        if (o.blades && o.blades.indexOf(c) >= 0 || o.cars && o.cars.indexOf(c) >= 0) continue;
+        g = gap(x, y, z, x, y, z, 0, c) - (o.cars ? 11 : 0);   // cable cars hang below the wire
+        if (g < best) best = g;
+      }
+    }
+    return best;
+  }
+
   BS.Obstacles = {
-    init: init, reset: reset, update: update, check: check, clearance: clearance, list: list,
+    init: init, reset: reset, update: update, check: check, clearance: clearance, room: room, list: list,
     get clock() { return lastT + offset; },               // seconds; set it to put devices in step
     set clock(v) { if (v === v && isFinite(v)) offset = v - lastT; }
   };

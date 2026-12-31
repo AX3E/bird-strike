@@ -50,10 +50,9 @@ window.BS = window.BS || {};
     isl[5] = 14 * isl[3] * isl[3];
   }
 
-  var RING_DEFS = [
-    [0, 95, -350], [120, 120, -800], [-80, 75, -1250],
-    [-200, 110, -1700], [60, 140, -2150], [0, 80, -2500]
-  ];
+  // How many rings, and somewhere to put them until js/rings.js deals the first match.
+  var RING_DEFS = [];
+  for (var rd = 0; rd < 14; rd++) RING_DEFS.push(rd < 8 ? [0, 95, -350 - rd * 320] : [valleyCentre(-3340 - (rd - 8) * 344), 110, -3340 - (rd - 8) * 344]);
   var RING_R = 30;
 
   // ---------------------------------------------------------------- maths
@@ -1284,6 +1283,15 @@ window.BS = window.BS || {};
     if (rg.mesh) paintRing(rg, hit ? 1 : 2);
   }
 
+  // Move the rings: list of [x, y, z], one for each ring, in the order they are met.
+  function placeRings(list) {
+    for (var i = 0; i < rings.length && i < list.length; i++) {
+      var rg = rings[i], d = list[i];
+      rg.x = d[0]; rg.y = d[1]; rg.z = d[2];
+      if (rg.mesh) { rg.mesh.position.set(d[0], d[1], d[2]); rg.glow.position.set(d[0], d[1], d[2]); }
+    }
+  }
+
   function reset() {
     for (var i = 0; i < rings.length; i++) {
       rings[i].passed = false;
@@ -1384,6 +1392,8 @@ window.BS = window.BS || {};
     setupRenderer: setupRenderer,
     build: build,
     rings: rings,
+    ringR: RING_R,
+    placeRings: placeRings,
     markRing: markRing,
     bridge: bridge,
     bridgeCheck: bridgeCheck,

@@ -17,12 +17,14 @@ window.BS = window.BS || {};
     if (W.route) { for (i = 0; i < W.route.length; i++) route.push(W.route[i]); }
     else {
       if (W.bridge) route.push([0, 40, W.bridge.z]);
-      for (z = -3500; z >= -5200; z -= 150) route.push([160 * Math.sin(((z + 3400) / 1800) * 2 * Math.PI), 95, z]);
+      for (z = -3500; z >= -5200; z -= 150) if (!nearRing(z)) route.push([160 * Math.sin(((z + 3400) / 1800) * 2 * Math.PI), 95, z]);
     }
     var cx = (rw.x0 + rw.x1) / 2;
     route.push([cx, rw.y + 60, rw.zStart + 450], [cx, rw.y + 24, rw.zStart + 150], [cx, rw.y + 4, rw.zStart - 80], [cx, rw.y + 2.2, rw.zStart - 300]);
     route.sort(function (a, b) { return b[2] - a[2]; });
   }
+
+  function nearRing(z) { for (var i = 0, R = BS.World.rings; i < R.length; i++) if (Math.abs(R[i].z - z) < 130) return true; return false; }
 
   function reset() { buildRoute(); wi = 0; dodgeT = 0; seenT = 0; ignoreT = 0; planT = 0; steer = 0; }
 
@@ -68,6 +70,8 @@ window.BS = window.BS || {};
       return { x: clamp(-s.yaw * 3 - (s.x - mid) * 0.05, -1, 1), y: s.speed > rot ? 0.8 : 0, throttle: 1, horn: false };
     }
     while (wi < route.length - 1 && s.z < route[wi][2] + 25) wi++;
+    // knocked well off line? Let this ring go and settle for the next, rather than wrench round among the obstacles
+    while (wi < route.length - 5 && Math.abs(route[wi][0] - s.x) > 30 + 0.45 * (s.z - route[wi][2]) && s.z > W.bridge.z + 100 && route[wi + 1][2] > W.bridge.z - 1) wi++;
     var w = route[wi], dx = w[0] - s.x, dy = w[1] - s.y, dz = w[2] - s.z, dist = Math.hypot(dx, dz);
     var fin = s.z < W.runway.zStart + 600;
     planT -= dt;
