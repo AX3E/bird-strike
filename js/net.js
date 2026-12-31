@@ -13,7 +13,7 @@
 window.BS = window.BS || {};
 (function () {
   'use strict';
-  var VERSION = 2, SEATS = 4, FLOCKS = 3, MAX_BYTES = 3900;
+  var VERSION = 3, SEATS = 4, FLOCKS = 3, MAX_BYTES = 3900;
   var LETTERS = 'ACEFHJKMPRTWXY3479', CODE_LEN = 4;            // no O/0, I/1/L, S/5, B/8, Z/2, G/6, U/V, M/N mix-ups
   var PILOT_MS = 48, BIRD_MS = 75, IDLE_MS = 150;              // shortest gap between sends
   var EVENTS = 8;                                             // recent events kept in the presence
@@ -44,7 +44,7 @@ window.BS = window.BS || {};
   var nsWait = null;
   function capability() {
     var c = window.claude;
-    if (!c && BS.WebRoom && BS.WebRoom.possible()) return BS.WebRoom.use();
+    if (!c) return Promise.resolve(BS.WebRoom && BS.WebRoom.possible() ? { web: true } : null);
     if (!c || typeof c.use !== 'function') return Promise.resolve(null);
     if (!nsWait) {
       nsWait = Promise.resolve().then(function () { return c.use('room'); }).then(function (ns) {
@@ -205,7 +205,7 @@ window.BS = window.BS || {};
   function here(id) { return id === me.id || !!members[id]; }
   function nameOf(id) { return id === me.id ? me.name : members[id] ? members[id].name : 'Someone'; }
   function colourOf(id) { return id === me.id ? me.colour : members[id] ? members[id].colour : 0; }
-  function wishOf(id) { return id === me.id ? me.wish : members[id].wish; }
+  function wishOf(id) { return id === me.id ? me.wish : members[id] ? members[id].wish : 0; }
   function claimPut(L) { var c = { r: L.r, k: L.k, p: L.p, o: L.o, f: L.f }; if (L.x) c.x = L.x; put({ L: c }); flush(true); }
   function seat(order) {                                          // give everyone but me a flock: keep, then wish, then what is left
     var L = mine.L, f = [], used = {}, i, j, id, was;
@@ -472,7 +472,7 @@ window.BS = window.BS || {};
   function open() { $('menu').style.display = 'none'; say(''); show('entry'); capability(); }          // start asking early: a "no" can take a minute
   function close() { show(''); $('menu').style.display = 'flex'; }
   function reset() {
-    gen++; if (link) link.leave();
+    gen++; if (link) link.leave(); else if (WEB && BS.WebRoom && BS.WebRoom.last) BS.WebRoom.last.leave();   // still joining
     link = null; step = 'off'; members = {}; me.id = null; mine = {}; dirty = {}; isDirty = false; known = null; resendAt = 0; missing = 0; notSeated = 0;
     connLost = 0; connBack = 0; toldLost = false; wantNext = false; nextAt = 0; resultK = -1; F = null; tally = {}; seen = {}; counts = { k: -1, d: 0, a: 0, g: 0, r: 0 };
   }
@@ -492,7 +492,10 @@ window.BS = window.BS || {};
     capability().then(function (ns) {
       if (g !== gen) return;
       if (!ns) return quit(NO_ROOM);
-      return ns.join('birdstrike-' + c.toLowerCase()).then(function (room) {
+      return (ns.web ? BS.WebRoom.enter(c, hosting, {
+        status: function () { if (g === gen && step === 'wait') $('coWaitText').textContent = 'Found room ' + c + '. Waiting for the host to open the game on their screen\u2026'; },
+        end: function () { if (g === gen) quit('The host left, so the room has closed.'); }
+      }) : ns.join('birdstrike-' + c.toLowerCase())).then(function (room) {
         if (g !== gen) { try { var p = room.leave(); if (p && p.catch) p.catch(function () {}); } catch (e) {} return; }
         link = new Link(room, onPeers);
         step = hosting ? 'host' : 'join'; since = nowMs();
@@ -502,7 +505,8 @@ window.BS = window.BS || {};
     }).catch(function (e) {
       if (g !== gen) return;
       var why = e && (e.code || e.name || e.message) + '';
-      quit(/not_permitted/.test(why) ? NO_ROOM : /limit/.test(why) ? 'Too many rooms are open just now. Close other copies of the game and try again.' : 'Could not reach the room. Check your internet and try again.');
+      if (hosting && why === 'taken') return enter(newCode(), true);   // somebody else has that code
+      quit(/no_room/.test(why) ? 'No room ' + c + ' is open. Ask the host for their newest link.' : /full/.test(why) ? 'Room ' + c + ' is full.' : /no_answer|host_gone/.test(why) ? 'The host did not answer. Ask them to keep the game open, then try again.' : /not_permitted/.test(why) ? NO_ROOM : /limit/.test(why) ? 'Too many rooms are open just now. Close other copies of the game and try again.' : 'Could not reach the room. Check your internet and try again.');
     });
   }
 
@@ -514,7 +518,7 @@ window.BS = window.BS || {};
   function submitCode() {
     var c = $('coCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
     $('coCode').value = c;
-    if (c.length !== CODE_LEN || c.split('').some(function (q) { return LETTERS.indexOf(q) < 0; })) return say(c ? 'That is not a room code. Codes are ' + CODE_LEN + ' letters and numbers, like K7XR.' : 'Type the code from the host\'s screen first.');
+    if (c.length !== CODE_LEN || !(WEB ? /^[A-HJ-NP-Z2-9]+$/ : new RegExp('^[' + LETTERS + ']+$')).test(c)) return say(c ? 'That is not a room code. Codes are ' + CODE_LEN + ' letters and numbers, like K7XR.' : 'Type the code from the host\'s screen first.');
     saveMe(); enter(c, false);
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -537,7 +541,7 @@ window.BS = window.BS || {};
     for (; i < SEATS; i++) { li = el('li', 'co-free'); li.appendChild(el('span', '', 'Free seat')); li.appendChild(el('b', '', 'computer birds')); ul.appendChild(li); }
     var st = $('coStatus');
     if (connLost) st.textContent = 'Connection lost. Trying again\u2026';
-    else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : 'You are the pilot. ' + (WEB ? 'Send the link' : 'Read the code out') + ': you need at least one other player.';
+    else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : WEB ? 'Send the link, then come back here while your friends join.' : 'You are the pilot. Read the code out: you need at least one other player.';
     else st.textContent = L.p === LOBBY ? 'Waiting for ' + nameOf(known.id) + ' to start the flight.' : L.p === END ? 'Setting up the next round\u2026' : 'Joining the flight\u2026';
     $('coStart').style.display = lead1 ? '' : 'none'; $('coStart').disabled = !others || !!L.x || !!connLost;
     $('coPlane').style.display = lead1 ? '' : 'none'; $('coPlane').textContent = plane;
