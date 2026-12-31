@@ -21,7 +21,7 @@ Flock index i has species i % 3: 0 magpie (menu calls it "Seagulls"; keep the in
 - players: object keyed by flock index of live info: { index, species, phase: 'pick'|'fly'|'dive'|'down', timer, x,y,z, dx,dy,dz,
   speed, birds, birdsMax, fury 0..1, abilityT, jam } ; player = first one or null. main.js reads player.jam > 0 = pilot defences stunned.
   jam and abilities must work for ANY player flock: also expose jamT (max over players) as BS.Birds.jamT.
-- Player flocks obey the plan: slower than the plane, ambush from ahead, a miss or strike means re-forming ahead after a short wait.
+- Player flocks: cruise slower than the plane but boost faster than it (so they can chase from behind), ambush from ahead, a miss or strike means re-forming ahead after a short wait.
 - hits: the event for a player flock also has player: true. With several players it also has flock (as now).
 - takeEvent(): returns 'near' once per near miss by a player flock (else null). takeEvents(): drains [{type:'near', flock}] (use one or the other).
 - threats(s): [{ ahead, side, dist, diving, y }] for airborne approaching flocks (metres along / right of the plane heading, y world).
