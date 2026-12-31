@@ -605,7 +605,7 @@
     var inp = pilotInput(dt);
     // stick shaping: finer control near the centre, and eased so the plane never snaps
     var k = Math.min(1, dt * 9), ex = inp.x * (0.25 + 0.75 * Math.abs(inp.x)), ey = inp.y * (0.25 + 0.75 * Math.abs(inp.y));
-    input.x += (ex - input.x) * k; input.y += (ey - input.y) * k; input.throttle = inp.throttle;
+    input.x += (ex - input.x) * k; input.y += (ey - input.y) * k; input.throttle = inp.throttle; input.direct = birdMode();
     s.throttle = inp.throttle;
     s.flaps = s.z < rw.zStart + 700;
     s.gearDown = s.flaps || airT < 2.5;                          // gear up after take-off, down for landing

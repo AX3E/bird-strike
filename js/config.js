@@ -6,8 +6,8 @@ BS.CFG = {
   // flight
   gravity: 9.81, thrust: 9, dragK: 0.00112, flapDragMul: 1.6,
   cruise: 75, stallSpeed: 34, stallSpeedFlaps: 28,
-  rollRate: 1.3, pitchRate: 0.7, maxBank: 1.0, maxPitch: 0.7,
-  autoLevel: 0.7, turnBoost: 1.5, response: 2.6, stickSnap: 1.6, pathFollow: 3.2, rollSpin: 8.5, overBankRate: 0.55,
+  rollRate: 1.3, pitchRate: 0.7, maxPitch: 0.7,
+  autoLevel: 0.7, turnBoost: 1.5, response: 5, stickSnap: 0.5, pathFollow: 3.2, rollSpin: 8.5, overBankRate: 0.8,
   start: { x: 0, y: 95, z: 250, speed: 70, throttle: 0.7 },
   // birds
   flockCount: 5, flockSize: 11, birdSpeed: 30, diveSpeed: 44, diveRange: 240,

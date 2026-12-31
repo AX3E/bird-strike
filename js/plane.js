@@ -18,10 +18,11 @@ window.BS = window.BS || {};
   var STALL_AUTH_LOSS = 0.6;  // fraction of control authority lost at full stall
   var DEAD_YAW = 0.05;        // rad/s yaw pull towards a dead engine (scaled by throttle)
   var DEAD_ROLL = 0.08;       // rad/s roll drift towards a dead engine
-  var PITCH_TRIM = 0.18;      // 1/s return to level with a neutral stick
-  var BANK_NOSE_DROP = 0.1;   // rad/s nose drop at (1 - cos(roll)) = 1
+  var PITCH_TRIM = 0.25;      // 1/s return to level with a neutral stick, fading out as the stick is used
+  var BANK_NOSE_DROP = 0.04;  // rad/s nose drop with the wings vertical (none when level or upside down)
   var SHOVE_DECAY = 2.5;      // 1/s decay of a bird-hit shove
-  var DEADZONE = 0.08;        // stick deadzone for auto-level and trim
+  var LEVEL_FROM = 1.25, LEVEL_TO = 1.65;   // rad of bank between which wing levelling fades to nothing (about on its side)
+  var ROLL_OVER = 0.88;       // stick beyond this stops holding a bank and starts rolling right over
   var MIN_SPEED = 8;          // m/s
   var MIN_TURN_SPEED = 30;    // m/s floor used in the turn-rate formula
   var ROLLOUT_DECEL = 9;      // m/s2 braking on the runway
@@ -29,6 +30,7 @@ window.BS = window.BS || {};
   var MAX_DT = 0.25;          // s; anything longer (tab was asleep) is thrown away
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function smooth(v) { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); }
 
   function createState() {
     var st = BS.CFG.start;
@@ -45,7 +47,7 @@ window.BS = window.BS || {};
   }
 
   // One fixed-size integration step.
-  function integrate(s, ix, iy, dt) {
+  function integrate(s, ix, iy, dt, direct) {
     var C = BS.CFG;
     var ease = 1 - Math.exp(-C.response * dt);
 
@@ -62,20 +64,21 @@ window.BS = window.BS || {};
     // ---- roll
     // Roll. Two ways to go round:
     //  - s.rolling (set by BS.Flight.barrelRoll): an instant, quick 360 that finishes wings-level.
-    //  - just keep holding the stick: there is no bank limit, so the plane keeps rolling slowly.
-    // The further the stick is pushed, the faster the plane answers (C.stickSnap).
+    //  - hold the stick hard over: there is no bank limit, so the plane keeps rolling.
+    // Up to about ROLL_OVER the stick picks a bank angle and holds it, and letting go levels the wings.
+    // That levelling only exists near upright. Past it the plane stays exactly how the pilot left it,
+    // upside down included, and never rights itself.
     var easeR = 1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(ix)) * dt);
     if (s.rolling) {
       var spin = (C.rollSpin || 8) * dt;
       s.roll += s.rolling * spin; s.rollLeft -= spin; s.rollVel = s.rolling * 1.0;
       if (s.rollLeft <= 0) { s.roll = 0; s.rollVel = 0; s.rolling = 0; }
     } else {
-      // past the normal bank angle the roll slows, so going right over takes a deliberate hold
-      var slow = Math.abs(s.roll) > C.maxBank && ix * Math.sin(s.roll) > 0 ? (C.overBankRate || 0.55) : 1;
-      s.rollVel += (ix * C.rollRate * a * slow - s.rollVel) * easeR;
-      s.roll += s.rollVel * dt;
-      if (ix > -DEADZONE && ix < DEADZONE) s.roll -= s.roll * C.autoLevel * (Math.abs(s.roll) > C.maxBank ? 2.2 : 1) * dt;
-      s.roll += deadSide * DEAD_ROLL * dt;
+      var near = 1 - smooth((Math.abs(s.roll) - LEVEL_FROM) / (LEVEL_TO - LEVEL_FROM));         // 1 near upright, 0 on its side and beyond
+      var over = 1 - (1 - (C.overBankRate || 1)) * (1 - near);                    // a little slower once past the normal bank
+      var hold = direct ? 0 : near * (1 - smooth((Math.abs(ix) - ROLL_OVER) / (1 - ROLL_OVER)));
+      s.rollVel += ((ix * over - s.roll * C.autoLevel * hold) * C.rollRate * a - s.rollVel) * easeR;
+      s.roll += (s.rollVel + deadSide * DEAD_ROLL * near) * dt;
     }
     if (s.roll > Math.PI) s.roll -= 2 * Math.PI; else if (s.roll < -Math.PI) s.roll += 2 * Math.PI;
 
@@ -85,16 +88,16 @@ window.BS = window.BS || {};
     // plane. Level, that is a climb; on its side, it is a tight turn; upside down, it is a dive.
     s.pitch += s.pitchVel * Math.cos(s.roll) * dt;
     s.yaw += s.pitchVel * Math.sin(s.roll) / Math.max(0.6, Math.cos(s.pitch)) * dt;
-    if (iy > -DEADZONE && iy < DEADZONE) s.pitch -= s.pitch * PITCH_TRIM * dt;
-    if (!s.rolling) s.pitch -= (1 - Math.cos(s.roll)) * BANK_NOSE_DROP * dt;   // nose drops in a bank
+    s.pitch -= s.pitch * PITCH_TRIM * (1 - smooth(Math.abs(iy) / 0.3)) * dt;
+    if (!s.rolling) s.pitch -= Math.sin(s.roll) * Math.sin(s.roll) * BANK_NOSE_DROP * dt;   // nose drops in a bank
     s.pitch -= s.stall * STALL_NOSE_DROP * dt;                 // nose drops in a stall
     if (s.pitch > C.maxPitch) s.pitch = C.maxPitch;
     else if (s.pitch < -C.maxPitch) s.pitch = -C.maxPitch;
 
     // ---- yaw: coordinated turn from bank, plus the pull of a dead engine
     var turnV = s.speed > MIN_TURN_SPEED ? s.speed : MIN_TURN_SPEED;
-    // turn from bank; sin() keeps it sane all the way round (same rate as before at the normal bank limit)
-    if (!s.rolling && Math.cos(s.roll) > 0) s.yaw += C.gravity * Math.sin(s.roll) * 1.85 / turnV * C.turnBoost * dt;
+    // turn from bank; fades out between knife-edge and 120 degrees so there is no jolt on the way over
+    if (!s.rolling) s.yaw += clamp(1 + 2 * Math.cos(s.roll), 0, 1) * C.gravity * Math.sin(s.roll) * 1.85 / turnV * C.turnBoost * dt;
     s.yaw += deadSide * DEAD_YAW * s.throttle * dt;
 
     // ---- speed: thrust against drag, trading speed for height through gravity
@@ -126,6 +129,7 @@ window.BS = window.BS || {};
   }
 
   // Advance the airborne plane by dt seconds. input = {x, y, throttle} (may be null).
+  // input.direct = true: x is a plain roll rate with no bank holding (the computer pilot holds its own bank).
   function step(s, input, dt) {
     if (!(dt > 0)) return s;
     if (dt > MAX_DT) dt = MAX_DT;
@@ -141,7 +145,7 @@ window.BS = window.BS || {};
     var n = Math.ceil(dt / MAX_SUBSTEP - 1e-9);
     if (n < 1) n = 1;
     var h = dt / n, dy = 0;
-    for (var i = 0; i < n; i++) dy += integrate(s, ix, iy, h);
+    for (var i = 0; i < n; i++) dy += integrate(s, ix, iy, h, !!(input && input.direct));
     s.vy = dy / dt;
     return s;
   }
