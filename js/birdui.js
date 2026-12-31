@@ -83,7 +83,8 @@ window.BS = window.BS || {};
   var boostId = null, pRef = false, pAbil = false, pGo = false, keys = {};
   var phaseWas = '', phaseT = 0, mapT = 0, terrT = 0, terrPose = { x: 0, z: 0 }, mapW = 0, mapH = 0, vw = 0, vh = 0;
   var ghost = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0 }, ghostOn = false;
-  var cam = null, camMode = '', camFov = 62, snapNext = true, camYaw = 0, camPitch = 0, camBank = 0;
+  var cam = null, camMode = '', camFov = 62, snapNext = true, camYaw = 0, camPitch = 0, camBank = 0, camDist = CAM_BACK;
+  var cd = -1, cdShow = 0, cdA = 0, cdV = 0;                   // the launch countdown
   var pos = null, look = null, wantP = null, wantL = null, v = null;
   var spot = { x: 0, y: 0, z: 0 }, lead = { x: 0, y: 0, z: 0, t: 0 };
 
@@ -325,17 +326,18 @@ window.BS = window.BS || {};
       wantP.copy(pos);
       wantL.set(s.x, s.y, s.z);
     } else {
-      k = 1 - Math.exp(-6 * dt);
       f = Math.atan2(p.dx, -p.dz); g = Math.asin(clamp(p.dy, -1, 1));
-      if (camMode !== 'chase' || snapNext) { camYaw = f; camPitch = g; camBank = 0; }
-      d = wrap(f - camYaw);
-      camYaw += d * k; camPitch += (g - camPitch) * k;
-      camBank += (clamp(d * 1.2, -0.25, 0.25) - camBank) * k;
+      if (camMode !== 'chase' || snapNext) { camYaw = f; camPitch = g; camBank = 0; camDist = CAM_BACK; }
+      // swings round gently behind the flock and leans with it, like the plane's camera
+      camYaw += wrap(f - camYaw) * (1 - Math.exp(-4 * dt)); camPitch += (g * 0.8 - camPitch) * (1 - Math.exp(-3.5 * dt));
+      camBank += (Math.sin(p.roll || 0) * 0.35 - camBank) * (1 - Math.exp(-4.5 * dt));
+      camDist += ((p.phase === 'dive' ? CAM_BACK * 0.85 : CAM_BACK) - camDist) * (1 - Math.exp(-2.5 * dt));
       cp = Math.cos(camPitch);
-      d = p.phase === 'dive' ? CAM_BACK * 0.85 : CAM_BACK;
+      d = camDist;
       dx = Math.sin(camYaw) * cp; dz = -Math.cos(camYaw) * cp;
       wantP.set(p.x - dx * d, p.y - Math.sin(camPitch) * d + CAM_UP, p.z - dz * d);
-      wantL.set(p.x + dx * 120, p.y + Math.sin(camPitch) * 120 + 4, p.z + dz * 120);
+      k = Math.cos(g) * 70;
+      wantL.set(p.x + Math.sin(f) * k, p.y + Math.sin(g) * 70 + 5, p.z - Math.cos(f) * k);
       fov = p.phase === 'dive' ? 74 : 64;
     }
 
@@ -415,10 +417,10 @@ window.BS = window.BS || {};
       pickY = clamp(pickY + axis('ArrowUp', 'KeyW', 'ArrowDown', 'KeyS') * t, -1, 1);
       mapT -= dt; terrT -= dt;
       if (mapT <= 0) { mapT = 0.05; drawMap(sp); }
-      t = p.timer > 0.05 ? Math.ceil(p.timer) : 0;
-      text(el.goBig, p.queued ? 'OK' : t ? String(t) : 'GO');
-      text(el.goSub, p.queued ? (p.block ? 'at lift-off' : 'launching') : t ? 'tap to queue' : 'launch');
-      cls(el.go, 'wait', p.queued || t > 0);
+      t = countdown(p, s, o.rotate, dt);                     // seconds, or -1 while nobody can tell yet
+      text(el.goBig, t > 0 ? String(t) : p.queued ? 'OK' : t < 0 ? 'WAIT' : 'GO');
+      text(el.goSub, p.queued ? 'ready to launch' : t ? 'tap to be ready' : 'launch');
+      cls(el.go, 'wait', p.queued || t !== 0);
       for (t = 0; t < el.ht.length; t++) cls(el.ht[t], 'on', el.ht[t]._h === pickH);
     }
 
@@ -490,6 +492,23 @@ window.BS = window.BS || {};
     show(el.aim, on);
   }
 
+  // Seconds until the flock may launch: worked out from the plane's take-off run, then from the safe start after it.
+  function countdown(p, s, rotate, dt) {
+    var est = -1, a;
+    if (p.block === 'takeoff') {
+      if (dt > 0) {
+        a = (s.speed - cdV) / dt; cdV = s.speed;
+        if (a > -20 && a < 40) cdA += (a - cdA) * (1 - Math.exp(-1.5 * dt));
+      }
+      if (cdA > 1 && s.speed > 3) est = Math.max(0, (rotate || 48) - s.speed) / cdA + 0.8 + dial('safeStart', 3);
+    } else { cdA = 0; cdV = 0; if (p.block) est = 0; else est = p.timer; }
+    if (est < 0) cd = -1;
+    else if (cd < 0 || !p.block) cd = est;
+    else cd = Math.max(0, cd - dt + (est - cd) * (1 - Math.exp(-2 * dt)));     // steady, even if the pilot eases off
+    cdShow = cd < 0 ? -1 : cd > 0.05 ? Math.ceil(cd) : 0;
+    return cdShow;
+  }
+
   function chip(p, o, now, lined, onMap, portrait) {
     var a = '', b = '', t, hot = false, W = { hit: 'Contact! Re-forming ahead', near: 'So close! Re-forming ahead',
       miss: 'Missed. Re-forming ahead', scatter: 'Blown apart! Regrouping', reform: 'Re-forming ahead' };
@@ -498,8 +517,9 @@ window.BS = window.BS || {};
     else if (p.phase === 'down') a = W[p.why] || 'Re-forming ahead';
     else if (p.phase === 'pick') {
       if (o.cover) a = 'The plane is hidden. Guess where it comes out';
-      else if (p.queued) a = p.block ? 'Ready! You launch at lift-off' : 'Launching';
-      else a = p.block ? 'The plane is taking off. Pick your spot' : 'Drag the map to pick your ambush';
+      else if (cdShow > 0) a = (p.queued ? 'Ready! You launch in ' : 'Birds can launch in ') + cdShow + ' s';
+      else if (cdShow < 0) a = 'Waiting for the plane to take off. Pick your spot';
+      else a = p.queued ? 'Launching' : 'Drag the map to pick your ambush';
     } else if (p.phase === 'fly' && p.why) a = (p.why === 'near' ? 'So close!' : 'Missed!') + (now ? ' Boost now!' : ' Chase or re-form');
     else if (o.cover) a = 'The plane is hidden: you lost sight of it';
     else if (p.phase === 'dive') { a = 'Boosting!'; hot = true; }

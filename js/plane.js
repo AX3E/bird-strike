@@ -46,21 +46,10 @@ window.BS = window.BS || {};
     };
   }
 
-  // One fixed-size integration step.
-  function integrate(s, ix, iy, dt, direct) {
+  // How the stick moves the nose and the wings. The plane and the flocks people steer share it, so both
+  // handle the same way. a = control authority, R = {rollRate, pitchRate, maxPitch}, turnK = turn tightness / speed.
+  function attitude(s, ix, iy, dt, a, R, turnK, direct, deadSide) {
     var C = BS.CFG;
-    var ease = 1 - Math.exp(-C.response * dt);
-
-    // Control authority: mushy when slow, sharp when fast, mostly gone in a stall.
-    // Slower is nimbler: the controls bite harder at low speed (until the stall takes them away),
-    // and ease off when fast. Turn radius also shrinks with speed, so slowing down helps dodging.
-    // Pulling the thrust back also sharpens the handling (C.idleAgility extra at idle).
-    var a = clamp(1.3 - 0.4 * s.speed / C.cruise, 0.85, 1.12) * (1 + (C.idleAgility || 0) * (1 - s.throttle)) * (1 - STALL_AUTH_LOSS * s.stall);
-
-    // Engines
-    var engines = (s.engL ? 1 : 0) + (s.engR ? 1 : 0);
-    var deadSide = (s.engR ? 0 : 1) - (s.engL ? 0 : 1); // +1 = right engine dead, -1 = left
-
     // ---- roll
     // Roll. Two ways to go round:
     //  - s.rolling (set by BS.Flight.barrelRoll): an instant, quick 360 that finishes wings-level.
@@ -77,13 +66,13 @@ window.BS = window.BS || {};
       var near = 1 - smooth((Math.abs(s.roll) - LEVEL_FROM) / (LEVEL_TO - LEVEL_FROM));         // 1 near upright, 0 on its side and beyond
       var over = 1 - (1 - (C.overBankRate || 1)) * (1 - near);                    // a little slower once past the normal bank
       var hold = direct ? 0 : near * (1 - smooth((Math.abs(ix) - ROLL_OVER) / (1 - ROLL_OVER)));
-      s.rollVel += ((ix * over - s.roll * C.autoLevel * hold) * C.rollRate * a - s.rollVel) * easeR;
+      s.rollVel += ((ix * over - s.roll * C.autoLevel * hold) * R.rollRate * a - s.rollVel) * easeR;
       s.roll += (s.rollVel + deadSide * DEAD_ROLL * near) * dt;
     }
     if (s.roll > Math.PI) s.roll -= 2 * Math.PI; else if (s.roll < -Math.PI) s.roll += 2 * Math.PI;
 
     // ---- pitch
-    s.pitchVel += (iy * C.pitchRate * a - s.pitchVel) * (1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(iy)) * dt));
+    s.pitchVel += (iy * R.pitchRate * a - s.pitchVel) * (1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(iy)) * dt));
     // The stick works in the plane's own frame: pulling back moves the nose towards the top of the
     // plane. Level, that is a climb; on its side, it is a tight turn; upside down, it is a dive.
     s.pitch += s.pitchVel * Math.cos(s.roll) * dt;
@@ -91,13 +80,29 @@ window.BS = window.BS || {};
     s.pitch -= s.pitch * PITCH_TRIM * (1 - smooth(Math.abs(iy) / 0.3)) * dt;
     if (!s.rolling) s.pitch -= Math.sin(s.roll) * Math.sin(s.roll) * BANK_NOSE_DROP * dt;   // nose drops in a bank
     s.pitch -= s.stall * STALL_NOSE_DROP * dt;                 // nose drops in a stall
-    if (s.pitch > C.maxPitch) s.pitch = C.maxPitch;
-    else if (s.pitch < -C.maxPitch) s.pitch = -C.maxPitch;
+    if (s.pitch > R.maxPitch) s.pitch = R.maxPitch;
+    else if (s.pitch < -R.maxPitch) s.pitch = -R.maxPitch;
 
     // ---- yaw: coordinated turn from bank, plus the pull of a dead engine
-    var turnV = s.speed > MIN_TURN_SPEED ? s.speed : MIN_TURN_SPEED;
     // turn from bank; fades out between knife-edge and 120 degrees so there is no jolt on the way over
-    if (!s.rolling) s.yaw += clamp(1 + 2 * Math.cos(s.roll), 0, 1) * C.gravity * Math.sin(s.roll) * 1.85 / turnV * C.turnBoost * dt;
+    if (!s.rolling) s.yaw += clamp(1 + 2 * Math.cos(s.roll), 0, 1) * C.gravity * Math.sin(s.roll) * 1.85 * turnK * dt;
+  }
+
+  // One fixed-size integration step.
+  function integrate(s, ix, iy, dt, direct) {
+    var C = BS.CFG;
+
+    // Control authority: mushy when slow, sharp when fast, mostly gone in a stall.
+    // Slower is nimbler: the controls bite harder at low speed (until the stall takes them away),
+    // and ease off when fast. Turn radius also shrinks with speed, so slowing down helps dodging.
+    // Pulling the thrust back also sharpens the handling (C.idleAgility extra at idle).
+    var a = clamp(1.3 - 0.4 * s.speed / C.cruise, 0.85, 1.12) * (1 + (C.idleAgility || 0) * (1 - s.throttle)) * (1 - STALL_AUTH_LOSS * s.stall);
+
+    // Engines
+    var engines = (s.engL ? 1 : 0) + (s.engR ? 1 : 0);
+    var deadSide = (s.engR ? 0 : 1) - (s.engL ? 0 : 1); // +1 = right engine dead, -1 = left
+
+    attitude(s, ix, iy, dt, a, C, C.turnBoost / (s.speed > MIN_TURN_SPEED ? s.speed : MIN_TURN_SPEED), direct, deadSide);
     s.yaw += deadSide * DEAD_YAW * s.throttle * dt;
 
     // ---- speed: thrust against drag, trading speed for height through gravity
@@ -188,7 +193,7 @@ window.BS = window.BS || {};
     return s;
   }
 
-  BS.Flight = { createState: createState, step: step, shove: shove, rollout: rollout, barrelRoll: barrelRoll };
+  BS.Flight = { attitude: attitude, createState: createState, step: step, shove: shove, rollout: rollout, barrelRoll: barrelRoll };
 })();
 /* ============================ end of BS.Flight (pure maths) ============================ */
 

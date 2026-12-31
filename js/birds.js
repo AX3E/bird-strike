@@ -34,12 +34,13 @@ window.BS = window.BS || {};
   // ---- dials for flocks steered by people ----
   var P = {
     speed: 64, diveSpeed: 108,   // cruising and boosting, m/s: slower than the plane (about 75), but a boost runs it down
-    turn: 1.2, climb: 0.95,     // rad/s of turn and of nose up or down at full stick, like the plane
-    maxPitch: 0.7, ease: 5,      // steepest climb or dive (radians), and how quickly the flock answers the stick
-    assist: 0.5, assistSteer: 0.4,   // rad/s of help towards the meeting point: hands off, and while steering
+    // handling: the plane's own flight controls (BS.Flight.attitude), with a flock's quicker numbers. No homing:
+    // the flock only ever goes where its player points it.
+    rates: { rollRate: 1.9, pitchRate: 0.9, maxPitch: 0.9 }, turnBoost: 2.6, stick: 9,
+    clear: 7,                    // lowest height over the ground, metres
     slowFrom: 230, slowTo: 70, slowBy: 0.22,   // closing in from ahead: starts to ease off at the first distance, fully by the second, by this share
     boostTime: 3.5, boostRefill: 3.5,    // seconds of boost in a full meter, and seconds to refill it
-    boostTurn: 0.6, boostAssist: 1, boostMin: 0.15,   // how much turning and help is left while boosting; least charge to start
+    boostTurn: 0.75, boostMin: 0.15,   // how much turning is left while boosting; least charge to start
     reach: 1.45, minReach: 7,   // strike radius: share of CFG.hitRadius, and a floor in metres
     nearDist: 30,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
@@ -824,7 +825,9 @@ window.BS = window.BS || {};
       rate = d / dt;
     }
     f.pyaw = yaw; f.hasYaw = true;
-    f.bank += (clamp(rate * 1.3, -0.85, 0.85) - f.bank) * Math.min(1, 5 * dt);   // lean into turns
+    k = players[f.index];               // a player's flock banks as one, exactly as it is flown
+    f.group.rotation.z = k ? -k.roll : 0;
+    f.bank += ((k ? 0 : clamp(rate * 1.3, -0.85, 0.85)) - f.bank) * Math.min(1, 5 * dt);   // lean into turns
     f.stoop += ((diving ? 1 : 0) - f.stoop) * Math.min(1, 3.5 * dt);            // wings tuck in a dive
     st = f.stoop;
 
@@ -1032,7 +1035,7 @@ window.BS = window.BS || {};
   function newInfo(f) {
     return {
       index: f.index, species: f.index % SPECIES.length, phase: 'pick', timer: 0,
-      x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1, speed: 0,
+      x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1, speed: 0, roll: 0,
       birds: f.birds.length, birdsMax: f.birds.length, fury: 0, abilityT: 0, jam: 0,
       queued: false,       // GO pressed, launching as soon as it is allowed
       boost: 1,            // boost meter, 0..1
@@ -1043,7 +1046,8 @@ window.BS = window.BS || {};
   function newInput() {
     return { x: 0, y: 0, boost: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
   }
-  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, passed: false, spent: false, grow: 0, near: false }; }
+  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, passed: false, spent: false, grow: 0, near: false,
+    att: { roll: 0, pitch: 0, yaw: 0, rollVel: 0, pitchVel: 0, stall: 0, rolling: 0 } }; }
 
   function resetPlayer(f) {
     var o = f.pl.info, inp = playerInputs[f.index];
@@ -1148,7 +1152,7 @@ window.BS = window.BS || {};
   function updatePlayer(f, dt, t, s, active, pvx, pvy, pvz) {
     var pl = f.pl, o = pl.info, inp = playerInputs[f.index];
     var ix = unit(inp.x), iy = unit(inp.y), boost = !!inp.boost, abil = !!inp.ability, go = !!inp.go, reform = !!inp.reform;
-    var fast, turn, relx, rely, relz, dist, d2, r, along, sp = 0, yaw, pit, cp, g, rw, k;
+    var fast, turn, at = pl.att, relx, rely, relz, dist, d2, r, along, sp = 0, yaw, pit, cp, g, rw, k, n, i;
     inp.ability = false; inp.go = false; inp.reform = false;
 
     rw = BS.World && BS.World.runway;
@@ -1181,6 +1185,7 @@ window.BS = window.BS || {};
         o.queued = false; o.phase = 'fly'; o.why = ''; o.timer = 0;
         pl.near = false; pl.passed = false;
         pl.sx = 0; pl.sy = 0;
+        pl.att.roll = pl.att.rollVel = pl.att.pitchVel = 0;
         f.speed = P.speed;
         appear(f);
       } else {
@@ -1191,9 +1196,9 @@ window.BS = window.BS || {};
     if (f.state === 'hit' || f.state === 'waiting') return;
 
     // the same stick feel as the plane: fine control near the centre, and eased so nothing snaps
-    k = 1 - Math.exp(-P.ease * dt);
-    pl.sx += (ix * (0.3 + 0.7 * Math.abs(ix)) - pl.sx) * k;
-    pl.sy += (iy * (0.3 + 0.7 * Math.abs(iy)) - pl.sy) * k;
+    k = 1 - Math.exp(-P.stick * dt);
+    pl.sx += (ix * (0.25 + 0.75 * Math.abs(ix)) - pl.sx) * k;
+    pl.sy += (iy * (0.25 + 0.75 * Math.abs(iy)) - pl.sy) * k;
 
     f.age += dt;
     relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
@@ -1221,17 +1226,18 @@ window.BS = window.BS || {};
           // ease off close to the plane, so there is time to line up the last part
           if (!pl.passed) sp *= 1 - P.slowBy * clamp((P.slowFrom - Math.sqrt((f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y) + (f.z - s.z) * (f.z - s.z))) / (P.slowFrom - P.slowTo), 0, 1);
           if (k) turn *= P.boostTurn;
-          yaw = Math.atan2(f.dx, -f.dz) + pl.sx * P.turn * turn * dt;
-          pit = Math.asin(clamp(f.dy, -1, 1));
-          pit = clamp(pit + pl.sy * P.climb * turn * dt, -P.maxPitch, P.maxPitch);
+          at.yaw = Math.atan2(f.dx, -f.dz); at.pitch = Math.asin(clamp(f.dy, -1, 1));
+          for (n = Math.max(1, Math.ceil(dt * 30 - 1e-9)), i = 0; i < n; i++) {
+            BS.Flight.attitude(at, pl.sx, pl.sy, dt / n, turn, P.rates, P.turnBoost * turn / Math.max(30, f.speed), false, 0);
+          }
+          yaw = at.yaw; pit = at.pitch;
           cp = Math.cos(pit);
           f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
-          // help towards the meeting point: strong with the thumb off, light while steering
-          if (!s.decoy) chase(f, s, pvx, pvy, pvz, k ? f.speed : P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * (k ? P.boostAssist : 1) * dt);
         }
         if (sp) f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
       }
     }
+    if (f.state !== 'approach' && f.state !== 'dive') at.roll *= Math.exp(-3 * dt);
     if (f.state === 'missed') {
       steer(f, Math.cos(s.yaw) * f.side * 0.86, 0.5, Math.sin(s.yaw) * f.side * 0.86, PEEL_TURN * dt);
     } else if (f.state === 'leaving') {
@@ -1245,8 +1251,7 @@ window.BS = window.BS || {};
     f.y += f.dy * f.speed * dt;
     f.z += f.dz * f.speed * dt;
     g = groundAt(f.x, f.z);
-    if (f.state === 'dive') { if (f.y < g + 2) f.y = g + 2; }
-    else if (f.y < g + FLY_CLEAR) f.y += Math.min(g + FLY_CLEAR - f.y, 60 * dt);
+    if (f.y < g + P.clear) f.y += Math.max(g + 2 - f.y, (g + P.clear - f.y) * Math.min(1, 6 * dt));
     if (f.y > P.ceiling) f.y = P.ceiling;
 
     relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
@@ -1293,6 +1298,7 @@ window.BS = window.BS || {};
   function copyInfo(f, o) {
     o.x = f.x; o.y = f.y; o.z = f.z; o.dx = f.dx; o.dy = f.dy; o.dz = f.dz;
     o.speed = o.phase === 'pick' ? 0 : f.speed;
+    if (f.pl && o === f.pl.info) o.roll = f.pl.att.roll;       // on a friend's phone the roll comes over the network
   }
 
   function takeEvents() { return events.length ? events.splice(0, events.length) : []; }
@@ -1347,7 +1353,8 @@ window.BS = window.BS || {};
       if (f.pl) {
         o = f.pl.info;
         row.push(PHASES.indexOf(o.phase), r1(o.timer), r2(o.fury), r1(o.abilityT), r1(o.jam), r2(o.boost),
-          Math.max(0, WHYS.indexOf(o.why)), BLOCKS.indexOf(o.block), o.queued ? 1 : 0);
+          Math.max(0, WHYS.indexOf(o.why)), BLOCKS.indexOf(o.block), o.queued ? 1 : 0, r3(o.roll));
+        row[4] = r3(Math.atan2(f.dx, -f.dz)); row[5] = r3(Math.asin(clamp(f.dy, -1, 1)));   // finer, for the player's own camera
       }
       out.push(row);
     }
@@ -1355,6 +1362,8 @@ window.BS = window.BS || {};
   }
 
   // Anything from the network is untrusted: numbers only, inside sane limits.
+  function wrapPi(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+  function r3(v) { return Math.round(v * 1000) / 1000; }
   function num(v, a, b) { return typeof v === 'number' && v === v ? clamp(v, a, b) : (a > 0 ? a : b < 0 ? b : 0); }
 
   function applySnapshot(snap, dt, plane) {
@@ -1376,6 +1385,10 @@ window.BS = window.BS || {};
           w.age = 0;
           w.x = num(row[1], -5000, 5000); w.y = num(row[2], -100, 2000); w.z = num(row[3], -12000, 5000);
           k = num(row[4], -7, 7); cp = num(row[5], -1.57, 1.57);
+          // how fast it is turning, to carry the turn on until the next update
+          if (last && w.gap > 0.01 && w.gap < 0.4) { w.ry += (clamp(wrapPi(k - w.yaw) / w.gap, -2, 2) - w.ry) * 0.35; w.rp += (clamp((cp - w.pit) / w.gap, -2, 2) - w.rp) * 0.35; }
+          else w.ry = w.rp = 0;
+          w.yaw = k; w.pit = cp; w.gap = 0;
           w.dx = Math.sin(k) * Math.cos(cp); w.dy = Math.sin(cp); w.dz = -Math.cos(k) * Math.cos(cp);
           w.sp = num(row[6], 0, 200);
           w.birds = row.length > 7 ? Math.round(num(row[7], 1, f.birds.length)) : f.birds.length;
@@ -1385,7 +1398,7 @@ window.BS = window.BS || {};
           readInfo(f, w, row);
         }
       }
-      w.age += dt;
+      w.age += dt; w.gap += dt;
       o = w.info;
       if (o) {                                               // keep the player's timers running between snapshots
         if (o.phase === 'down' || o.phase === 'dive') o.timer = Math.max(0, o.timer - dt);
@@ -1401,7 +1414,13 @@ window.BS = window.BS || {};
         dx = w.x + w.dx * k - f.x; dy = w.y + w.dy * k - f.y; dz = w.z + w.dz * k - f.z;
         if (dx * dx + dy * dy + dz * dz > 120 * 120) k = 1; else k = 1 - Math.exp(-9 * dt);
         f.x += dx * k; f.y += dy * k; f.z += dz * k;
-        steer(f, w.dx, w.dy, w.dz, 3.5 * dt);
+        if (o && (f.state === 'approach' || f.state === 'dive')) {   // steered by a person: glide between updates, no steps
+          k = Math.min(w.age, 0.12); last = 1 - Math.exp(-12 * dt);
+          cp = Math.atan2(f.dx, -f.dz); cp += wrapPi(w.yaw + w.ry * k - cp) * last;
+          k = clamp(w.pit + w.rp * k, -1.5, 1.5); fresh = Math.asin(clamp(f.dy, -1, 1)); fresh += (k - fresh) * last;
+          f.dx = Math.sin(cp) * Math.cos(fresh); f.dy = Math.sin(fresh); f.dz = -Math.cos(cp) * Math.cos(fresh);
+          o.roll = wrapPi(o.roll + wrapPi(w.roll - o.roll) * last);
+        } else { steer(f, w.dx, w.dy, w.dz, 3.5 * dt); if (o) o.roll *= Math.exp(-3 * dt); }
         f.speed = w.sp;
         if (f.state === 'scattered') { f.timer = Math.max(0, f.timer - dt); f.spread += (2.2 - f.spread) * Math.min(1, 2 * dt); }
         dist = 400;
@@ -1439,7 +1458,7 @@ window.BS = window.BS || {};
     o.timer = num(row[9], 0, 30); o.fury = num(row[10], 0, 1); o.abilityT = num(row[11], 0, 30);
     o.jam = num(row[12], 0, 10); o.boost = num(row[13], 0, 1);
     o.why = WHYS[num(row[14], 0, WHYS.length - 1)] || ''; o.block = BLOCKS[num(row[15], 0, 2)] || '';
-    o.queued = row[16] === 1;
+    o.queued = row[16] === 1; w.roll = num(row[17], -3.2, 3.2);
     o.birds = w.birds;
   }
 

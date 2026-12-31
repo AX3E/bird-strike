@@ -24,12 +24,13 @@
   function birdView() { return link === 'bird' || birdMode(); }          // this screen follows a flock
   function jammed() { var p = BS.Birds.player; return link ? BS.Birds.jamT > 0 : !!(p && p.jam > 0); }
   // the pilot's controls come from the player, or from the computer when the player is a flock
-  function pilotInput(dt) { return birdMode() ? BS.AutoPilot.get(s, mode, dt, jammed()) : BS.Input.get(); }
+  function pilotInput(dt) { return birdMode() ? BS.AutoPilot.get(s, mode, dt, jammed() || splatT > 0) : BS.Input.get(); }
   function birdInput() {
     if (link === 'pilot') { BS.Net.fillInputs(BS.Birds.playerInputs); return; }
     if (!birdMode()) return;
     var g = BS.BirdUI.get(), pi = BS.Birds.playerInput; if (pi) for (var k in g) pi[k] = g[k];
   }
+  var SPLAT_TIME = 7;                                         // seconds the pilot is blinded by a splat
   var landedOn = 'runway', hardLanding = false;
   var skimT = 0, GHOST_TIME = 6;                              // daring flying (under the bridge, skimming) earns invisibility
   var callT = 0;                                              // bird calls get louder and faster as a flock closes in
@@ -302,10 +303,10 @@
     }
     if (grace > 0) return;          // a short breather after each strike
     grace = 4;
-    BS.Chase.shake(1);
+    BS.Chase.shake(2);
     snd('hit', typeof ev.flock === 'number' ? ev.flock % 3 : undefined);
     var side = Math.random() < 0.5 ? -1 : 1;
-    BS.Flight.shove(s, side * 6, -4, 0, side * 1.0, -0.2);      // every hit jolts the plane
+    BS.Flight.shove(s, side * 9, -6, 0, side * 1.5, -0.3);      // every hit jolts the plane
     var r = Math.random(), n = engines();
     // each flock has a speciality: 0 magpies shove, 1 galahs splat, 2 pelicans go for an engine
     var kind = typeof ev.flock === 'number' ? ev.flock % 3 : -1;
@@ -313,13 +314,13 @@
     if (ev.heavy) r = Math.min(r, 0.6);                          // a pelican's heavy hit always does damage
     if (kind === 0 && r >= 0.62) {                               // magpie swoop: a hard shove down and sideways
       bumps++;
-      BS.Flight.shove(s, side * 20, -18, 0, side * 2.6, -0.9);
+      BS.Flight.shove(s, side * 38, -30, 0, side * 4, -1.2);
       if (mine) myBumps++; score4('bu', 5); tell('bump');
       snd('bump'); return toast('MAGPIE SWOOP!' + tag, 1.2);
     }
     if (r >= 0.62) {                                             // a glancing bump: knocked about, no hull damage
       bumps++;
-      BS.Flight.shove(s, side * 16, -12, 0, side * 2.2, -0.6);
+      BS.Flight.shove(s, side * 30, -22, 0, side * 3.4, -0.9);
       if (mine) myBumps++; score4('bu', 5); tell('bump');
       snd('bump'); return toast('BUMPED!' + tag, 1.2);
     }
@@ -335,7 +336,7 @@
     } else if (r < 0.48) {
       splat(); snd('splat'); toast('SPLAT!' + tag, 1.4);
     } else {
-      BS.Flight.shove(s, side * 10, -8, 0, side * 1.4, -0.4);
+      BS.Flight.shove(s, side * 18, -14, 0, side * 2.2, -0.6);
       toast('BIRD STRIKE!' + tag, 1.4);
     }
   }
@@ -368,15 +369,18 @@
   }
 
   function splat() {
-    var el = $('splat'); el.innerHTML = ''; splatT = 5; splatted = true;
-    for (var i = 0; i < 6; i++) {
-      var b = document.createElement('i'), size = 18 + Math.random() * 24;
+    var el = $('splat'); el.innerHTML = ''; splatT = SPLAT_TIME; splatted = true;
+    if (birdView()) return;                                      // it is the pilot who is blinded, not the birds
+    // one blob in each part of the screen, the first right in the middle, with thin gaps left to peek through
+    for (var i = 0; i < 11; i++) {
+      var b = document.createElement('i'), size = i ? 30 + Math.random() * 22 : 46, c = (i - 1) % 5, r = i > 5 ? 1 : 0;
       b.style.width = size + 'vmin'; b.style.height = size * (0.8 + Math.random() * 0.4) + 'vmin';
-      b.style.left = (10 + Math.random() * 70) + '%'; b.style.top = (12 + Math.random() * 60) + '%';
+      b.style.left = 'calc(' + (i ? 8 + c * 21 + (Math.random() - 0.5) * 10 : 50) + '% - ' + size / 2 + 'vmin)';
+      b.style.top = 'calc(' + (i ? 26 + r * 46 + (Math.random() - 0.5) * 16 : 46) + '% - ' + size / 2 + 'vmin)';
       b.style.transform = 'rotate(' + Math.random() * 360 + 'deg)';
       el.appendChild(b);
     }
-    el.style.opacity = 0.93;
+    el.style.opacity = 0.97;
   }
 
   function crash(why) {
@@ -799,7 +803,7 @@
     if (birdView() && BS.BirdUI && (mode === 'fly' || mode === 'takeoff' || mode === 'rollout' || mode === 'ending')) {
       BS.BirdUI.camera(camera, s, dt);
       var rwz = BS.World.runway, z0b = BS.World.depRunway ? BS.World.depRunway.zStart : C.start.z;
-      BS.BirdUI.update(dt, { player: link ? BS.Birds.players[myFlock4] || BS.Birds.player : BS.Birds.player, plane: s, planeHull: hull, planeHullMax: hullMax, score: birdScore,
+      BS.BirdUI.update(dt, { player: link ? BS.Birds.players[myFlock4] || BS.Birds.player : BS.Birds.player, plane: s, planeHull: hull, planeHullMax: hullMax, score: birdScore, rotate: ROTATE,
         progress: Math.max(0, Math.min(1, (z0b - s.z) / (z0b - rwz.zStart))), cover: hideT > 0 ? (coverKind || 'cloud') : null, species: link ? myFlock4 : myFlock });
     } else if (mode === 'menu') menuCamera(dt, now / 1000);
     else {
