@@ -16,11 +16,17 @@
   var POWER_NAME = { shield: 'SHIELD', boost: 'BOOST', burst: 'AIR BURST' };
   var role = 'pilot', myFlock = 0, birdScore = 0, nearMiss = 0, myStrikes = 0, myBumps = 0;   // 'birds' = play as a flock against the computer pilot
   var FLOCK_NAMES = ['Seagulls', 'Galahs', 'Pelicans'];
-  function birdMode() { return role === 'birds' && BS.BirdUI && BS.Birds.setPlayer && BS.AutoPilot; }
-  function jammed() { var p = BS.Birds.player; return !!(p && p.jam > 0); }
+  // Co-op over the network: null = solo, 'pilot' = this device flies and runs the rules while people steer flocks,
+  // 'bird' = this device only draws the pilot's flight and sends its thumbs. birdMode() stays solo only.
+  var link = null, livery = 0, showLivery = function () {}, mySetup = null, ringHit = [], remote = null;
+  var MODES_LIVE = { takeoff: 1, fly: 1, rollout: 1 };
+  function birdMode() { return !link && role === 'birds' && BS.BirdUI && BS.Birds.setPlayer && BS.AutoPilot; }
+  function birdView() { return link === 'bird' || birdMode(); }          // this screen follows a flock
+  function jammed() { var p = BS.Birds.player; return link ? BS.Birds.jamT > 0 : !!(p && p.jam > 0); }
   // the pilot's controls come from the player, or from the computer when the player is a flock
   function pilotInput(dt) { return birdMode() ? BS.AutoPilot.get(s, mode, dt, jammed()) : BS.Input.get(); }
   function birdInput() {
+    if (link === 'pilot') { BS.Net.fillInputs(BS.Birds.playerInputs); return; }
     if (!birdMode()) return;
     var g = BS.BirdUI.get(), pi = BS.Birds.playerInput; if (pi) for (var k in g) pi[k] = g[k];
   }
@@ -68,7 +74,7 @@
     window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 
     $('btnFly').addEventListener('click', begin);
-    $('btnAgain').addEventListener('click', begin);
+    $('btnAgain').addEventListener('click', function () { if (linkedResult) BS.Net.next(); else begin(); });
     $('btnInvert').addEventListener('click', function () {
       BS.Input.invert = !BS.Input.invert;
       this.textContent = BS.Input.invert ? 'Stick: push up to climb' : 'Stick: pull down to climb';
@@ -80,15 +86,14 @@
       resetFlight();
     });
     applyPlane();
-    var livery = 0;
     safe(function () { livery = +(localStorage.getItem('birdstrike-livery') || 0) || 0; });
-    function showLivery() {
+    showLivery = function () {
       if (!BS.PlaneView.setLivery) { $('btnLivery').style.display = 'none'; return; }
       var names = BS.PlaneView.liveryNames || ['Classic', 'Two', 'Three'];
       livery = ((livery % names.length) + names.length) % names.length;
       BS.PlaneView.setLivery(livery);
       $('btnLivery').textContent = 'Colours: ' + names[livery];
-    }
+    };
     $('btnLivery').addEventListener('click', function () {
       livery++; showLivery();
       safe(function () { localStorage.setItem('birdstrike-livery', livery); });
@@ -113,13 +118,14 @@
     // ability buttons: instant barrel roll, and the stored ring power-up
     function press(id, fn) { $(id).addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); fn(); }); }
     press('btnRoll', function () { wantRoll = true; }); press('btnPower', function () { wantPower = true; });
-    window.addEventListener('keydown', function (e) { if (e.code === 'Space') wantRoll = true; else if (e.code === 'KeyE') wantPower = true; });
+    window.addEventListener('keydown', function (e) { if (birdView()) return; if (e.code === 'Space') wantRoll = true; else if (e.code === 'KeyE') wantPower = true; });
     $('btnMute').addEventListener('click', function () {
       muted = !muted; safe(function () { BS.Audio.setMuted(muted); });
       this.textContent = muted ? 'Sound: off' : 'Sound: on';
     });
 
     Array.prototype.forEach.call(document.querySelectorAll('button'), function (b) { b.addEventListener('click', function () { snd('click'); }); });
+    if (BS.Net && BS.Net.init) BS.Net.init(netHooks()); else $('btnTogether').style.display = 'none';
     resetFlight();
     last = performance.now();
     requestAnimationFrame(frame);
@@ -127,10 +133,10 @@
 
   function layout() {
     var portrait = window.innerWidth < window.innerHeight;
-    var flying = mode === 'fly' || mode === 'rollout' || mode === 'takeoff';
+    var flying = mode === 'fly' || mode === 'rollout' || mode === 'takeoff', bv = birdView();
     document.body.classList.toggle('portrait', portrait);
-    document.body.classList.toggle('has-instr', !!BS.Instruments && !portrait && !birdMode());
-    if (BS.Instruments) BS.Instruments.setVisible(flying && !portrait && !birdMode());
+    document.body.classList.toggle('has-instr', !!BS.Instruments && !portrait && !bv);
+    if (BS.Instruments) BS.Instruments.setVisible(flying && !portrait && !bv);
   }
   function resize() {
     layout();
@@ -163,7 +169,8 @@
     rollT = 0; shieldT = 0; dodges = 0; skimT = 0; landedOn = 'runway'; hardLanding = false;
     closeShaves = 0; rollCd = 0; power = null; wantRoll = false; wantPower = false; $('abil').style.display = 'none';
     birdScore = 0; nearMiss = 0; myStrikes = 0; myBumps = 0;
-    if (BS.Birds.setPlayer) BS.Birds.setPlayer(birdMode() ? myFlock : -1);
+    if (link && BS.Birds.setPlayers) BS.Birds.setPlayers(linkFlocks);
+    else if (BS.Birds.setPlayer) BS.Birds.setPlayer(birdMode() ? myFlock : -1);
     if (BS.AutoPilot) BS.AutoPilot.reset();
     if (BS.BirdUI) { BS.BirdUI.reset(); if (BS.BirdUI.cameraSnap) BS.BirdUI.cameraSnap(); }
     input.x = 0; input.y = 0; s.gearDown = true; gearWas = true; snd('takeoffRumble', 0); snd('cover', 0);
@@ -173,7 +180,7 @@
     $('cover').style.display = 'none';
     t = 0; score = 0; ringsHit = 0; hornCd = 0; splatT = 0; birdHits = 0;
     bridgeDone = false; underBridge = false; smooth = false; splatted = false; hinted = {}; grace = 0;
-    ringDone = BS.World.rings.map(function () { return false; });
+    ringDone = BS.World.rings.map(function () { return false; }); ringHit = ringDone.slice(); remote = null;
     BS.World.reset(); BS.Birds.reset(); BS.PlaneView.reset(); BS.PlaneView.setVisible(true);
     BS.Atmos.reset();
     BS.Input.reset();
@@ -183,6 +190,7 @@
   }
 
   function begin() {
+    link = null; linkedResult = false; $('btnSolo').style.display = 'none';
     safe(function () { BS.Audio.init(); BS.Audio.setMuted(muted); });
     resetFlight();
     $('menu').style.display = 'none'; $('result').style.display = 'none';
@@ -199,9 +207,11 @@
   function engines() { return (s.engL ? 1 : 0) + (s.engR ? 1 : 0); }
 
   function birdHit(ev) {
-    var mine = birdMode() && ev.player;
+    var mine = birdMode() && ev.player, who = link && ev.player ? BS.Net.nameAt(ev.flock) : null, tag = who ? ': ' + who : '';
+    function score4(what, pts) { if (mine) birdScore += pts; if (who) BS.Net.credit(ev.flock, what, pts); }
+    function tell(type, b) { if (link) BS.Net.event(type, ev.flock, b); }
     if (rollT > 0 || shieldT > 0) {                              // rolled clear, or shielded by a ring
-      if (grace <= 0) { grace = 1.2; dodges++; score += 5; snd('whoosh'); toast(rollT > 0 ? 'DODGED! +5' : 'SHIELDED! +5', 1); }
+      if (grace <= 0) { grace = 1.2; dodges++; score += 5; snd('whoosh'); toast(rollT > 0 ? 'DODGED! +5' : 'SHIELDED! +5', 1); tell('dodge', rollT > 0 ? 0 : 1); }
       return;
     }
     if (grace > 0) return;          // a short breather after each strike
@@ -214,37 +224,40 @@
     // each flock has a speciality: 0 magpies shove, 1 galahs splat, 2 pelicans go for an engine
     var kind = typeof ev.flock === 'number' ? ev.flock % 3 : -1;
     if (Math.random() < 0.6) { if (kind === 0) r = 0.8; else if (kind === 1) r = 0.4; else if (kind === 2) r = 0.1; }
+    if (ev.heavy) r = Math.min(r, 0.6);                          // a pelican's heavy hit always does damage
     if (kind === 0 && r >= 0.62) {                               // magpie swoop: a hard shove down and sideways
       bumps++;
       BS.Flight.shove(s, side * 20, -18, 0, side * 2.6, -0.9);
-      if (mine) { myBumps++; birdScore += 5; }
-      snd('bump'); return toast('MAGPIE SWOOP!', 1.2);
+      if (mine) myBumps++; score4('bu', 5); tell('bump');
+      snd('bump'); return toast('MAGPIE SWOOP!' + tag, 1.2);
     }
     if (r >= 0.62) {                                             // a glancing bump: knocked about, no hull damage
       bumps++;
       BS.Flight.shove(s, side * 16, -12, 0, side * 2.2, -0.6);
-      if (mine) { myBumps++; birdScore += 5; }
-      snd('bump'); return toast('BUMPED!', 1.2);
+      if (mine) myBumps++; score4('bu', 5); tell('bump');
+      snd('bump'); return toast('BUMPED!' + tag, 1.2);
     }
-    birdHits++; hull--;
-    if (mine) { myStrikes++; birdScore += 15 + (hull <= 0 ? 40 : 0); }
+    birdHits++; hull -= ev.heavy && hull > 2 ? 2 : 1;            // heavy costs an extra point, but never the last one
+    if (mine) myStrikes++;
+    score4('st', 15 + (hull <= 0 ? 40 : 0)); tell('strike', hull);
     if (hull <= 0) return crash('One bird strike too many: the ' + BS.PLANES[planeIx].name + ' could not take any more.');
     if (r < 0.28 && (n === 2 || (n === 1 && Math.random() < 0.25))) {
       var left = n === 2 ? Math.random() < 0.5 : s.engL;
       if (left) s.engL = false; else s.engR = false;
-      snd('engineFail');
-      toast(engines() === 0 ? 'BOTH ENGINES OUT: GLIDE!' : (left ? 'LEFT' : 'RIGHT') + ' ENGINE OUT!', 2.2);
+      snd('engineFail'); tell('engine');
+      toast(engines() === 0 ? 'BOTH ENGINES OUT: GLIDE!' : (left ? 'LEFT' : 'RIGHT') + ' ENGINE OUT!' + tag, 2.2);
     } else if (r < 0.48) {
-      splat(); snd('splat'); toast('SPLAT!', 1.4);
+      splat(); snd('splat'); toast('SPLAT!' + tag, 1.4);
     } else {
       BS.Flight.shove(s, side * 10, -8, 0, side * 1.4, -0.4);
-      toast('BIRD STRIKE!', 1.4);
+      toast('BIRD STRIKE!' + tag, 1.4);
     }
   }
 
   // spend the stored ring power-up
   function usePower() {
     var p = power; power = null; if (!p) return;
+    if (link) BS.Net.event('power', RING_POWER.indexOf(p));
     if (p === 'shield') { shieldT = SHIELD_TIME; toast('SHIELD UP', 1.2); snd('ring'); }
     else if (p === 'boost') { boostT = BOOST_TIME; toast('SPEED BOOST', 1.2); snd('whoosh'); }
     else {
@@ -313,6 +326,7 @@
       rows.push(['Plane hull left', hull + ' of ' + hullMax]);
       why = ok ? 'The plane made it to the runway. Ambush it earlier next time.' : 'The plane is down. ' + why;
     }
+    if (link === 'pilot') return finishLinked(ok, why, rows);
     var total = 0, html = '';
     rows.forEach(function (r) {
       if (typeof r[1] === 'number') total += r[1];
@@ -332,6 +346,123 @@
     });
     $('rBest').textContent = 'Best score on this device: ' + best;
     $('result').style.display = 'flex';
+  }
+
+  // ---- co-op -------------------------------------------------------------
+  var linkFlocks = [], linkedResult = false;
+  function finishLinked(ok, why, rows) {
+    var total = 0; rows.forEach(function (r) { if (typeof r[1] === 'number') total += r[1]; });
+    showLinked(BS.Net.endFlight({ ok: ok, why: why, total: total, rings: ringsHit, hull: hull, hullMax: hullMax }), true);
+    snd(ok ? 'win' : 'lose');
+  }
+  // the shared result: the same numbers on every screen, titled from this player's side
+  function showLinked(R, pilot) {
+    endLink(); if (!R) return;
+    linkedResult = true; mode = 'done';
+    $('rTitle').textContent = R.ok ? (pilot ? 'LANDED!' : 'IT GOT AWAY') : (pilot ? 'BROUGHT DOWN' : 'PLANE DOWN!');
+    $('rTitle').className = R.ok === pilot ? 'good' : 'bad';
+    $('rWhy').textContent = R.why;
+    BS.Net.resultRows(R, $('rList'));
+    $('rBest').textContent = 'Everyone gets a turn in the pilot\'s seat.';
+    $('btnAgain').textContent = BS.Net.nextLabel(); $('btnSolo').style.display = '';
+    $('result').style.display = 'flex';
+  }
+  // hand the screen back after a linked flight, and put this player's own plane and colours back
+  function endLink() {
+    link = null; linkFlocks = [];
+    if (mySetup) { planeIx = mySetup[0]; livery = mySetup[1]; mySetup = null; applyPlane(); showLivery(); }
+    BS.Birds.viewFlock = -1;
+    BS.Input.setVisible(false); if (BS.BirdUI) BS.BirdUI.setVisible(false); if (BS.Instruments) BS.Instruments.setVisible(false);
+    ['hud', 'warn', 'abil', 'cover'].forEach(function (id) { $(id).style.display = 'none'; });
+    $('splat').style.opacity = 0; if (BS.Cover) BS.Cover.clear();
+    safe(function () { BS.Audio.stopAll(); }); BS.Atmos.silence(); snd('takeoffRumble', 0); snd('cover', 0);
+  }
+  function netHooks() {
+    return {
+      startPilot: function (flocks) {
+        begin(); link = 'pilot'; linkFlocks = flocks; resetFlight();
+        BS.Input.setVisible(true); if (BS.BirdUI) BS.BirdUI.setVisible(false);
+        mode = BS.World.depRunway ? 'takeoff' : 'fly'; toast('Push the thrust levers up to take off', 3); layout();
+      },
+      startBird: function (flock) {
+        mySetup = mySetup || [planeIx, livery];
+        begin(); link = 'bird'; linkFlocks = [flock]; myFlock4 = flock; BS.Birds.viewFlock = flock; resetFlight();
+        BS.Input.setVisible(false); if (BS.BirdUI) BS.BirdUI.setVisible(true);
+        mode = 'takeoff'; toast('Pick your ambush spot, then GO', 3); layout();
+      },
+      flocks: function (list) { linkFlocks = list; BS.Birds.setPlayers(list); },   // somebody joined, left or came back
+      stop: function () { linkedResult = false; $('result').style.display = 'none'; endLink(); mode = 'menu'; resetFlight(); layout(); },
+      result: function (R) { showLinked(R, false); snd(R.ok ? 'lose' : 'win'); },
+      toast: toast,
+      unlock: function () { safe(function () { BS.Audio.init(); BS.Audio.setMuted(muted); }); },
+      planeName: function () { return $('btnPlane').textContent; },
+      cyclePlane: function () { $('btnPlane').click(); }
+    };
+  }
+  var myFlock4 = 0, SNAP = { s: null };
+  // the pilot's device tells the others what is going on, about 20 times a second
+  function shareFlight() {
+    if (!BS.Net.pilotDue()) return;
+    var i, a = 0, b = 0; for (i = 0; i < ringDone.length; i++) { if (ringDone[i]) a |= 1 << i; if (ringHit[i]) b |= 1 << i; }
+    SNAP.s = s; SNAP.mode = mode; SNAP.clock = last / 1000; SNAP.t = t; SNAP.hull = hull; SNAP.hullMax = hullMax; SNAP.score = score; SNAP.passed = a; SNAP.hit = b;
+    SNAP.hide = hideT; SNAP.shield = shieldT; SNAP.boost = boostT; SNAP.cover = coverKind; SNAP.plane = planeIx; SNAP.livery = livery;
+    BS.Net.sendFlight(SNAP, BS.Birds.snapshot());
+  }
+  function turnTo(a, b, k) { var d = b - a; return a + Math.atan2(Math.sin(d), Math.cos(d)) * k; }
+
+  // A bird's device: no rules here. Ease the plane towards where the pilot's device says it is now,
+  // carrying it along at its last known speed between updates.
+  function remoteStep(dt) {
+    var f = BS.Net.flight(), i, k, age, dx, dy, dz, W = BS.World;
+    if (mode !== 'ending') BS.Net.sendInput(BS.BirdUI ? BS.BirdUI.get() : null);
+    if (!f) return;
+    if (f.plane !== planeIx || f.livery !== livery) { planeIx = f.plane; livery = f.livery; applyPlane(); showLivery(); }
+    age = Math.min(f.age, 0.4); k = f.age < 0.4 ? dt : 0;
+    s.x += f.vx * k; s.y += f.vy * k; s.z += f.vz * k;
+    dx = f.x + f.vx * age - s.x; dy = f.y + f.vy * age - s.y; dz = f.z + f.vz * age - s.z;
+    if (!remote || dx * dx + dy * dy + dz * dz > 14400) {        // first look, or a long silence: jump there
+      s.x += dx; s.y += dy; s.z += dz; s.yaw = f.yaw; s.pitch = f.pitch; s.roll = f.roll;
+      if (!remote) { remote = { clock: f.clock, passed: 0, first: true }; if (BS.BirdUI && BS.BirdUI.cameraSnap) BS.BirdUI.cameraSnap(); BS.Chase.snap(camera, s); BS.Atmos.reset(); }
+    } else { k = 1 - Math.exp(-9 * dt); s.x += dx * k; s.y += dy * k; s.z += dz * k; }
+    k = 1 - Math.exp(-14 * dt); age = Math.min(age, 0.12);
+    s.yaw = turnTo(s.yaw, f.yaw, k); s.pitch += (f.pitch + f.pitchVel * age - s.pitch) * k; s.roll = turnTo(s.roll, f.roll + f.rollVel * age, k);
+    s.speed += (f.speed - s.speed) * k; s.throttle = f.throttle; s.vy = f.vy; s.rollVel = f.rollVel; s.pitchVel = f.pitchVel; s.stall = f.stall;
+    s.engL = f.engL; s.engR = f.engR; s.flaps = f.flaps; s.gearDown = f.gearDown; s.onGround = f.onGround; s.rolling = f.rolling ? 1 : 0;
+    // obstacle clock: runs on by itself, nudged to the pilot's
+    remote.clock += dt; dx = f.clock + Math.min(f.age, 0.4) - remote.clock; remote.clock += Math.abs(dx) > 1 ? dx : dx * Math.min(1, dt * 4);
+    t = f.t; hull = f.hull; hullMax = f.hullMax; score = f.score; hideT = f.hide; shieldT = f.shield; boostT = f.boost; coverKind = f.cover;
+    birdScore = f.scores[myFlock4] || 0;
+    if (f.passed !== remote.passed) {
+      for (i = 0, ringsHit = 0; i < W.rings.length; i++) {
+        if ((f.passed & 1 << i) && !ringDone[i]) { ringDone[i] = true; W.markRing(i, !!(f.hit & 1 << i)); }
+        if (f.hit & 1 << i) ringsHit++;
+      }
+      remote.passed = f.passed;
+    }
+    if (f.mode !== mode && f.mode !== 'done') {
+      if (f.mode === 'ending' && !remote.first) {
+        BS.PlaneView.explode(scene, s); BS.Chase.shake(1); safe(function () { BS.Audio.crash(); });
+        safe(function () { BS.Audio.engine(0, 0, 0); }); BS.Atmos.silence(); snd('takeoffRumble', 0);
+      } else if (f.mode === 'fly' && !remote.first) toast('AIRBORNE: hunt it down', 2);
+      else if (f.mode === 'rollout' && !remote.first) { BS.Atmos.touchdown(s); toast('It is down on the ground', 2); }
+      if (f.mode === 'ending') BS.PlaneView.setVisible(false);
+      mode = f.mode; layout();
+    }
+    remote.first = false;
+    if (f.birds && BS.Birds.applySnapshot) safe(function () { BS.Birds.applySnapshot(f.birds, dt, s); });
+    var ev = BS.Net.events(); if (ev) for (i = 0; i < ev.length; i++) remoteEvent(ev[i]);
+    if (mode === 'fly') squawks(dt);
+    if (MODES_LIVE[mode]) { safe(function () { BS.Audio.engine(s.speed, s.throttle, engines()); }); snd('takeoffRumble', mode === 'fly' ? 0 : s.speed); }
+  }
+  // what just happened, told from this flock's side
+  function remoteEvent(e) {
+    var me = e.a === myFlock4, who = me ? 'YOU' : BS.Net.flockOwner(e.a) || 'Computer birds';
+    if (e.type === 'strike') { snd('hit', e.a >= 0 ? e.a % 3 : undefined); BS.Chase.shake(me ? 1 : 0.4); toast(me ? (e.b <= 0 ? 'YOU BROUGHT IT DOWN! +55' : 'STRIKE! +15') : who + ' struck the plane', me ? 1.6 : 1.3); }
+    else if (e.type === 'bump') { snd('bump'); toast(me ? 'BUMP! +5' : who + ' bumped the plane', 1.2); }
+    else if (e.type === 'dodge') { if (me) { snd('whoosh'); toast(e.b ? 'Its shield held' : 'It rolled clear', 1.2); } }
+    else if (e.type === 'near') { if (me) toast('SO CLOSE! +3', 1); }
+    else if (e.type === 'engine') snd('engineFail');
+    else if (e.type === 'power') { snd('whoosh'); toast('The pilot used ' + (POWER_NAME[RING_POWER[e.a]] || 'a power-up'), 1.2); }
   }
 
   // Ground roll and lift-off. Kept simple on purpose: accelerate, steer a little, pull back to rotate.
@@ -357,6 +488,25 @@
     if (s.speed >= ROTATE && pull && s.pitch > 0.12) {
       mode = 'fly'; s.onGround = false; airT = 0; snd('takeoffRumble', 0);
       toast('AIRBORNE! Fly through the rings', 2.4);
+    }
+  }
+
+  // funny bird calls: the nearest flock squawks, louder and more often the closer it gets
+  function squawks(dt) {
+    var i;
+    callT -= dt;
+    if (callT <= 0 && BS.Birds.flocks && BS.Audio.squawk) {
+      var nf = null, nd = 520, fl = BS.Birds.flocks;
+      for (i = 0; i < fl.length; i++) {
+        if (fl[i].state !== 'approach' && fl[i].state !== 'dive') continue;
+        var fd = Math.hypot(fl[i].x - s.x, fl[i].y - s.y, fl[i].z - s.z);
+        if (fd < nd) { nd = fd; nf = fl[i]; }
+      }
+      if (nf) {
+        var close = 1 - nd / 520;                                // 0 far .. 1 on top of the plane
+        safe(function () { BS.Audio.squawk(nf.index % 3, Math.max(0.06, close * close)); });
+        callT = 1.1 - 0.85 * close + Math.random() * 0.25;
+      } else callT = 0.3;
     }
   }
 
@@ -395,7 +545,7 @@
         ringDone[i] = true; r.passed = true;
         var d = Math.hypot(s.x - r.x, s.y - r.y);
         if (d < r.r) {
-          ringsHit++; score += C.score.ring; W.markRing(i, true);
+          ringsHit++; ringHit[i] = true; score += C.score.ring; W.markRing(i, true);
           power = RING_POWER[i % RING_POWER.length];                   // stored until the pilot uses it
           toast('RING +' + C.score.ring + ': ' + POWER_NAME[power] + ' READY', 1.5);
           if (birdMode()) usePower();                                  // the computer pilot uses it straight away
@@ -457,23 +607,10 @@
     if (jammed()) { rollT = 0; shieldT = 0; }                    // a galah screech stuns the pilot's defences
     birdInput();
     var hits = BS.Birds.update(dt, t, target, birdsOn);
+    if (link && BS.Birds.takeEvents) BS.Birds.takeEvents().forEach(function (e) { if (e.type === 'near' && BS.Net.credit(e.flock, 'ne', 3)) BS.Net.event('near', e.flock); });
     if (birdMode() && BS.Birds.takeEvent) { var pe = BS.Birds.takeEvent(); if (pe === 'near') { nearMiss++; birdScore += 3; } }
     if (!hidden) for (i = 0; i < hits.length; i++) birdHit(hits[i]);
-    // funny bird calls: the nearest flock squawks, louder and more often the closer it gets
-    callT -= dt;
-    if (callT <= 0 && BS.Birds.flocks && BS.Audio.squawk) {
-      var nf = null, nd = 520, fl = BS.Birds.flocks;
-      for (i = 0; i < fl.length; i++) {
-        if (fl[i].state !== 'approach' && fl[i].state !== 'dive') continue;
-        var fd = Math.hypot(fl[i].x - s.x, fl[i].y - s.y, fl[i].z - s.z);
-        if (fd < nd) { nd = fd; nf = fl[i]; }
-      }
-      if (nf) {
-        var close = 1 - nd / 520;                                // 0 far .. 1 on top of the plane
-        safe(function () { BS.Audio.squawk(nf.index % 3, Math.max(0.06, close * close)); });
-        callT = 1.1 - 0.85 * close + Math.random() * 0.25;
-      } else callT = 0.3;
-    }
+    squawks(dt);
 
     // course hints
     if (s.z < -2560) hint('bridge', 'Under the bridge for +' + C.score.bridge);
@@ -537,7 +674,7 @@
   }
 
   function hud() {
-    $('hScore').textContent = birdMode() ? birdScore : score;
+    $('hScore').textContent = birdView() ? birdScore : score;
     $('hRings').textContent = ringsHit + '/' + BS.World.rings.length;
     var hp = ''; for (var q = 0; q < hullMax; q++) hp += q < hull ? '\u25CF' : '\u25CB';
     $('hHull').textContent = hp; $('hHull').style.color = hull <= 1 ? '#ff7b63' : '';
@@ -552,34 +689,37 @@
 
   function frame(now) {
     requestAnimationFrame(frame);
-    var dt = Math.min(0.05, (now - last) / 1000); last = now;
+    var real = (now - last) / 1000, dt = Math.min(0.05, real); last = now;
     if (dt <= 0) return;
-    if (mode === 'takeoff') takeoffStep(dt);
+    if (BS.Net && BS.Net.tick) BS.Net.tick();
+    if (link === 'bird') remoteStep(Math.min(0.25, real));           // follows the pilot's clock, so a slow device must not fall behind
+    else if (mode === 'takeoff') takeoffStep(dt);
     else if (mode === 'fly') flyStep(dt);
     else if (mode === 'rollout') rolloutStep(dt);
     else if (mode === 'ending') {
       endT -= dt;
       if (endT <= 0) { var p = finish.pending; finish(p.ok, p.why); }
     }
+    if (link === 'pilot') shareFlight();
     if (splatT > 0) { splatT -= dt; if (splatT <= 0.6) $('splat').style.opacity = 0; }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
     BS.World.update(dt, now / 1000);
-    if (BS.Obstacles) BS.Obstacles.update(dt, now / 1000);
+    if (BS.Obstacles) BS.Obstacles.update(dt, link === 'bird' && remote ? remote.clock : now / 1000);
     BS.PlaneView.update(s, dt); BS.PlaneView.updateFx(dt);
     BS.FX.update(dt);
     BS.Atmos.update(dt, s, mode === 'fly' || mode === 'rollout' || mode === 'takeoff', mode === 'rollout' || mode === 'takeoff');
-    if (birdMode() && (mode === 'fly' || mode === 'takeoff' || mode === 'rollout' || mode === 'ending')) {
+    if (birdView() && BS.BirdUI && (mode === 'fly' || mode === 'takeoff' || mode === 'rollout' || mode === 'ending')) {
       BS.BirdUI.camera(camera, s, dt);
       var rwz = BS.World.runway, z0b = BS.World.depRunway ? BS.World.depRunway.zStart : C.start.z;
-      BS.BirdUI.update(dt, { player: BS.Birds.player, plane: s, planeHull: hull, planeHullMax: hullMax, score: birdScore,
-        progress: Math.max(0, Math.min(1, (z0b - s.z) / (z0b - rwz.zStart))), cover: hideT > 0 ? (coverKind || 'cloud') : null, species: myFlock });
+      BS.BirdUI.update(dt, { player: link ? BS.Birds.players[myFlock4] || BS.Birds.player : BS.Birds.player, plane: s, planeHull: hull, planeHullMax: hullMax, score: birdScore,
+        progress: Math.max(0, Math.min(1, (z0b - s.z) / (z0b - rwz.zStart))), cover: hideT > 0 ? (coverKind || 'cloud') : null, species: link ? myFlock4 : myFlock });
     } else BS.Chase.update(camera, s, dt);
     if (mode === 'fly' || mode === 'rollout' || mode === 'takeoff') hud();
     renderer.render(scene, camera);
   }
 
   // debug handle for testing and tuning from the console
-  BS.Game = { get state() { return s; }, get mode() { return mode; }, get planeIndex() { return planeIx; }, get role() { return role; }, begin: begin, crash: crash };
+  BS.Game = { get state() { return s; }, get mode() { return mode; }, get planeIndex() { return planeIx; }, get role() { return role; }, get link() { return link; }, get hull() { return hull; }, get score() { return score; }, get birdScore() { return birdScore; }, hit: birdHit, begin: begin, crash: crash };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();

@@ -118,10 +118,11 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
     <button class="opt" id="btnPlane" style="font-size:16px;padding:11px 18px">Plane: Voyager</button>
     <p id="planeStats" class="note" style="opacity:.95!important;margin:8px 0 4px"></p>
     <button class="go" id="btnFly">FLY</button><br>
+    <button class="opt" id="btnTogether" style="font-size:16px;padding:12px 22px">Play together</button><br>
     <button class="opt" id="btnInvert">Stick: pull down to climb</button>
     <button class="opt" id="btnMute">Sound: on</button>
     <button class="opt" id="btnLivery">Colours: Classic</button>
-    <p class="note">Concept build: one pilot against computer-controlled birds.</p>
+    <p class="note">Concept build: fly against computer birds, or play together with one pilot and up to three flocks.</p>
   </div>
 </div>
 <div class="panel" id="result">
@@ -131,8 +132,69 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
     <ul id="rList"></ul>
     <p id="rBest" class="note"></p>
     <button class="go" id="btnAgain">FLY AGAIN</button>
+    <button class="opt" id="btnSolo" style="display:none" onclick="BS.Net.leave()">Leave the room</button>
   </div>
 </div>
+
+<style>
+#coop,#netWait{display:none}
+#coop h1{font-size:clamp(28px,7vw,42px)}
+#coop .opt{min-height:44px;padding:10px 16px;font-size:15px}
+#coop .go:disabled,#coop .opt:disabled{opacity:.45;cursor:default}
+#coop input{font:inherit;-webkit-user-select:text;user-select:text;touch-action:manipulation;box-sizing:border-box;background:var(--cream);color:var(--ink);border:0;border-radius:12px;min-height:48px;padding:8px 14px;font-weight:800;font-size:18px;width:100%}
+#coop label{display:block;text-align:left;font-size:14px;font-weight:700;margin:14px 0 6px}
+#coop button:focus-visible,#coop input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#coCode{text-transform:uppercase;letter-spacing:.25em;text-align:center;font-size:22px!important}
+#coCode::placeholder{opacity:.35}
+.co-row{display:flex;gap:10px;align-items:stretch}.co-row input{flex:1;min-width:0}.co-row .go{flex:none;margin:0;min-width:0;padding:0 24px;font-size:18px}
+#coColours{display:flex;gap:8px;justify-content:space-between}
+.co-sw{width:44px;height:44px;border-radius:50%;border:4px solid var(--ink);box-shadow:0 0 0 2px transparent;padding:0}
+.co-sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--cream)}
+.co-or{margin:18px 0 4px!important;font-size:14px!important;opacity:.7!important}
+#coHost{width:100%;margin-top:20px}
+#coCodeBig{font-size:clamp(52px,16vw,84px);font-weight:900;letter-spacing:.14em;margin-right:-.14em;line-height:1.1;color:var(--gold);-webkit-user-select:text;user-select:text}
+#coNotice{background:rgba(242,177,52,.16);border-left:4px solid var(--gold);border-radius:6px;padding:10px 12px;text-align:left;font-size:15px!important}
+.co-dot{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:9px;vertical-align:-1px}
+#coList li{align-items:center;min-height:30px;font-size:16px}#coList .co-free{opacity:.45}
+#rList .co-head{border-bottom:0;font-weight:800}
+#netWait{position:fixed;left:50%;top:38%;transform:translateX(-50%);flex-direction:column;align-items:center;gap:10px;background:rgba(16,35,63,.92);border-radius:16px;padding:16px 24px;font-weight:800;text-align:center;z-index:5}
+#netWait .opt{min-height:44px;margin:0}
+@media (max-height:460px){#coCodeBig{font-size:44px}#coop .card{padding-top:12px}}
+</style>
+<div class="panel" id="coop">
+  <div class="card">
+    <p id="coNotice" role="status" style="display:none"></p>
+    <div id="coEntry">
+      <h1>PLAY <span>TOGETHER</span></h1>
+      <p>One player flies the plane. Up to three others each steer a flock and try to bring it down. Take turns.</p>
+      <label for="coName">Your nickname (or just pick a colour)</label>
+      <input id="coName" maxlength="12" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <div id="coColours" role="group" aria-label="Your colour" style="margin-top:12px"></div>
+      <button class="go" id="coHost">HOST A FLIGHT</button>
+      <p class="co-or">or join a friend's room</p>
+      <div class="co-row">
+        <input id="coCode" aria-label="Room code" placeholder="CODE" maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+        <button class="go" id="coJoin">JOIN</button>
+      </div>
+      <button class="opt" id="coBack">Back to solo play</button>
+    </div>
+    <div id="coWait" style="display:none">
+      <p id="coWaitText" role="status" style="font-size:18px;font-weight:700"></p>
+      <button class="opt" id="coCancel">Cancel</button>
+    </div>
+    <div id="coLobby" style="display:none">
+      <p style="margin:0">Room code</p>
+      <div id="coCodeBig"></div>
+      <ul id="coList"></ul>
+      <p id="coStatus" role="status"></p>
+      <button class="go" id="coStart">START FLIGHT</button><br>
+      <button class="opt" id="coPlane"></button>
+      <button class="opt" id="coFlock"></button>
+      <button class="opt" id="coLeave">Leave</button>
+    </div>
+  </div>
+</div>
+<div id="netWait" role="status"><span id="netWaitText"></span><button class="opt" id="netWaitLeave">Leave the room</button></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="js/config.js"></script>

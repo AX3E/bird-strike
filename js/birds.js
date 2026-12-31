@@ -31,6 +31,29 @@ window.BS = window.BS || {};
   var FEATHER_LIFE = 1.5;      // seconds
   var PUFF_LIFE = 0.5;         // seconds, white impact puff
 
+  // ---- dials for flocks steered by people ----
+  var P = {
+    speed: 34, diveSpeed: 58,    // m/s: always slower than the plane
+    turn: 1.15, climb: 0.62,     // rad/s of turn and radians of climb at full stick
+    assist: 0.16,                // rad/s of gentle help towards the plane when the stick is centred
+    home: 0.42, diveSteer: 0.30,  // rad/s in a dive: homing, plus what the stick adds
+    diveTime: 1.9,               // seconds a dive lasts: commit too early and it runs out
+    tired: 2.8, tiredSpeed: 22,  // after a dive that ran out: seconds of recovery, and speed
+    reach: 1.05, minReach: 4.5,   // strike radius: share of CFG.hitRadius, and a floor in metres
+    nearDist: 30,                // passing this close without a strike is a near miss
+    past: 25,                    // metres behind the plane = missed
+    lost: 1400,                  // metres away = start again
+    waitHit: 4, waitMiss: 2.5, waitScatter: 3.5,     // seconds until the next ambush can launch
+    safeStart: 3,                // seconds after take-off before a flock may launch
+    spotNear: 380, spotFar: 900, spotSide: 300, spotUp: 22,   // the ambush map, metres from the plane
+    ceiling: 460,
+    furyRate: 0.035, furyNear: 0.3, furyHit: 0.35,
+    frenzyTime: 3, frenzySpeed: 1.35, frenzyTurn: 1.7,
+    jamTime: 2, jamRange: 480,
+    heavyTime: 12, heavyReach: 1.05,
+    hitLoss: 2, minBirds: 5, regrow: 5                // birds lost per strike, never fewer than, seconds to regain one
+  };
+
   // Species: one per flock index. Sizes are in model units before `scale`
   // (wing half-span is about 1.5 units, so scale 1 = about 3 m wingspan).
   var SPECIES = [
@@ -314,6 +337,12 @@ window.BS = window.BS || {};
   var WING_IN = 0.62;     // inner wing length (shoulder to wrist), model units
   var RING_TEX_R = 92 / 128;   // ring radius as a fraction of half the marker texture
 
+  var api = {};           // becomes BS.Birds
+  var playerList = [];    // flock indices steered by people
+  var players = {};       // flock index -> live info
+  var playerInputs = {};  // flock index -> controls
+  var events = [];        // near misses waiting for takeEvent()
+
   // ---- tiny geometry builder: flat-shaded, vertex-coloured, non-indexed ----
   function tri(B, a, b, c, hex) {
     B.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
@@ -581,7 +610,9 @@ window.BS = window.BS || {};
       speed: 0, spread: 1,
       side: 1,                    // which way it peels after a miss
       hasPrev: false, prx: 0, pry: 0, prz: 0,  // last frame's position relative to the plane
-      bank: 0, stoop: 0, pyaw: 0, hasYaw: false   // looks only
+      bank: 0, stoop: 0, pyaw: 0, hasYaw: false,  // looks only
+      pl: null,                   // set while a person steers this flock
+      net: null                   // set on a remote device (applySnapshot)
     };
   }
 
@@ -605,8 +636,9 @@ window.BS = window.BS || {};
     size = Math.max(1, Math.round(cfg('flockSize', 7)));
     for (i = 0; i < n; i++) {
       flocks.push(makeFlock(i, size));
-      hitPool.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, flock: i });
+      hitPool.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, flock: i, player: false, heavy: false });
     }
+    if (playerList.length) { i = playerList.slice(); playerList.length = 0; setPlayers(i); }
     reset();
   }
 
@@ -619,7 +651,14 @@ window.BS = window.BS || {};
 
   function reset() {
     var i, safe = cfg('safeStart', 5);
-    for (i = 0; i < flocks.length; i++) hide(flocks[i], 'waiting', safe + i * STAGGER);
+    for (i = 0; i < flocks.length; i++) {
+      hide(flocks[i], 'waiting', safe + i * STAGGER);
+      flocks[i].net = null;
+      if (flocks[i].pl) resetPlayer(flocks[i]);
+      else { showBirds(flocks[i], flocks[i].birds.length); delete players[i]; }
+    }
+    events.length = 0;
+    api.jamT = 0;
     hits.length = 0;
     fxReset();
   }
@@ -646,7 +685,7 @@ window.BS = window.BS || {};
     var hx = Math.sin(s.yaw), hz = -Math.cos(s.yaw);         // plane heading, level
     var rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);          // plane's right, level
     var ahead = cfg('spawnAhead', 620);
-    var tries, side, px, pz, py, g, bestX = 0, bestZ = 0, bestY = 0, bestOver = Infinity, over, i, b, l;
+    var tries, side, px, pz, py, g, bestX = 0, bestZ = 0, bestY = 0, bestOver = Infinity, over;
     // A few tries so a flock does not start high up on a ridge when there is clear air nearby.
     for (tries = 0; tries < 5; tries++) {
       side = rnd(-SIDE_RANGE, SIDE_RANGE);
@@ -661,16 +700,25 @@ window.BS = window.BS || {};
       if (over <= 0) break;
     }
     f.x = bestX; f.y = bestY; f.z = bestZ;
-    px = s.x - f.x; py = s.y - f.y; pz = s.z - f.z;          // start out facing the plane
-    l = Math.sqrt(px * px + py * py + pz * pz) || 1;
-    f.dx = px / l; f.dy = py / l; f.dz = pz / l;
+    face(f, s);                                              // start out facing the plane
     f.speed = cfg('birdSpeed', 38);
+    f.side = Math.random() < 0.5 ? -1 : 1;
+    appear(f);
+  }
+
+  function face(f, s) {
+    var px = s.x - f.x, py = s.y - f.y, pz = s.z - f.z, l = Math.sqrt(px * px + py * py + pz * pz) || 1;
+    f.dx = px / l; f.dy = py / l; f.dz = pz / l;
+  }
+
+  // Put a flock in the air at its current position, in tidy formation.
+  function appear(f) {
+    var i, b;
     f.spread = 1;
     f.age = 0;
     f.state = 'approach';
     f.timer = 0;
     f.hasPrev = false;
-    f.side = Math.random() < 0.5 ? -1 : 1;
     for (i = 0; i < f.birds.length; i++) {
       b = f.birds[i];
       b.roll = 0; b.fa = 1;
@@ -836,7 +884,9 @@ window.BS = window.BS || {};
     f.group.position.set(f.x, f.y, f.z);
     f.group.rotation.y = -yaw;
     f.group.rotation.x = Math.asin(clamp(f.dy, -1, 1));
-    if (f.halo.visible) {
+    if (f.halo.visible && f.index === api.viewFlock) {
+      f.haloMat.opacity = 0;                                  // nobody needs a ring round their own flock
+    } else if (f.halo.visible) {
       hs = HALO_RADIUS * clamp(dist / HALO_GROW_DIST, 1, HALO_MAX_SCALE);
       pulse = Math.sin(f.age * (diving ? 14 : 4));
       if (diving) {
@@ -854,9 +904,9 @@ window.BS = window.BS || {};
   }
 
   function update(dt, t, s, active) {
-    var n = flocks.length, i, f, g, ev;
+    var n = flocks.length, i, f, g;
     var cp, pfx, pfy, pfz, pvx, pvy, pvz, prx, prz;
-    var relx, rely, relz, dist, along, hitR, ex, ey, ez, el, u, cx, cy, cz, d2;
+    var relx, rely, relz, dist, along, hitR, d2;
     var safe = cfg('safeStart', 5), respawn = cfg('respawn', 4);
     var diveRange = cfg('diveRange', 170);
 
@@ -872,6 +922,7 @@ window.BS = window.BS || {};
 
     for (i = 0; i < n; i++) {
       f = flocks[i];
+      if (f.pl) { updatePlayer(f, dt, t, s, active, pvx, pvy, pvz); continue; }
 
       if (f.state === 'waiting') {
         if (active) {
@@ -918,23 +969,9 @@ window.BS = window.BS || {};
 
       if (f.state === 'approach' || f.state === 'dive') {
         // swept test: closest pass of the flock centre to the plane during this frame
-        d2 = dist * dist;
-        if (f.hasPrev) {
-          ex = relx - f.prx; ey = rely - f.pry; ez = relz - f.prz;
-          el = ex * ex + ey * ey + ez * ez;
-          if (el > 1e-9) {
-            u = clamp(-(f.prx * ex + f.pry * ey + f.prz * ez) / el, 0, 1);
-            cx = f.prx + ex * u; cy = f.pry + ey * u; cz = f.prz + ez * u;
-            d2 = cx * cx + cy * cy + cz * cz;
-          }
-        }
-        f.prx = relx; f.pry = rely; f.prz = relz; f.hasPrev = true;
-
+        d2 = sweep(f, relx, rely, relz);
         if (d2 <= hitR * hitR) {
-          ev = hitPool[i];
-          ev.x = f.x; ev.y = f.y; ev.z = f.z;
-          ev.vx = f.dx * f.speed; ev.vy = f.dy * f.speed; ev.vz = f.dz * f.speed;
-          hits.push(ev);
+          strike(f, false, false);
           fxFeathers(f.x, f.y, f.z, pvx * 0.55, pvy * 0.55, pvz * 0.55, f.index);
           hide(f, 'hit', respawn);
           continue;
@@ -959,7 +996,443 @@ window.BS = window.BS || {};
 
       pose(f, dt, dist);
     }
+    if (playerList.length) refreshJam();
     return hits;
+  }
+
+  // Squared distance of the flock centre's closest pass to the plane during this frame.
+  function sweep(f, relx, rely, relz) {
+    var d2 = relx * relx + rely * rely + relz * relz, ex, ey, ez, el, u, cx, cy, cz;
+    if (f.hasPrev) {
+      ex = relx - f.prx; ey = rely - f.pry; ez = relz - f.prz;
+      el = ex * ex + ey * ey + ez * ez;
+      if (el > 1e-9) {
+        u = clamp(-(f.prx * ex + f.pry * ey + f.prz * ez) / el, 0, 1);
+        cx = f.prx + ex * u; cy = f.pry + ey * u; cz = f.prz + ez * u;
+        d2 = cx * cx + cy * cy + cz * cz;
+      }
+    }
+    f.prx = relx; f.pry = rely; f.prz = relz; f.hasPrev = true;
+    return d2;
+  }
+
+  function strike(f, player, heavy) {
+    var ev = hitPool[f.index];
+    ev.x = f.x; ev.y = f.y; ev.z = f.z;
+    ev.vx = f.dx * f.speed; ev.vy = f.dy * f.speed; ev.vz = f.dz * f.speed;
+    ev.player = player; ev.heavy = heavy;
+    hits.push(ev);
+  }
+
+  // =====================================================================================
+  // Flocks steered by people. f.state keeps the names the rest of the game knows (approach,
+  // dive, hit, missed, scattered, leaving, waiting); info.phase is the player's own view:
+  // pick (choosing a spot) -> fly -> dive -> down (hit, miss or scattered) -> pick.
+  // =====================================================================================
+  function newInfo(f) {
+    return {
+      index: f.index, species: f.index % SPECIES.length, phase: 'pick', timer: 0,
+      x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1, speed: 0,
+      birds: f.birds.length, birdsMax: f.birds.length, fury: 0, abilityT: 0, jam: 0,
+      queued: false,       // GO pressed, launching as soon as it is allowed
+      tired: 0,            // seconds before it can dive again
+      why: '',             // how the last pass ended: hit, near, miss, scatter, lost, airport
+      block: ''            // why birds are grounded: takeoff, airport, or '' when they may fly
+    };
+  }
+  function newInput() {
+    return { x: 0, y: 0, dive: false, ability: false, go: false, pickX: 0, pickY: 0 };
+  }
+  function newPlayer(f) { return { info: newInfo(f), diveT: 0, grow: 0, near: false }; }
+
+  function resetPlayer(f) {
+    var o = f.pl.info, inp = playerInputs[f.index];
+    o.phase = 'pick'; o.timer = 0; o.speed = 0; o.birds = o.birdsMax; o.fury = 0.4;
+    o.abilityT = 0; o.jam = 0; o.queued = false; o.tired = 0; o.why = ''; o.block = '';
+    f.pl.diveT = 0; f.pl.grow = 0; f.pl.near = false;
+    if (inp) { inp.x = 0; inp.y = 0; inp.dive = false; inp.ability = false; inp.go = false; }
+    showBirds(f, o.birds);
+  }
+
+  function showBirds(f, n) { f.bodies.count = n; f.inner.count = n * 2; f.outer.count = n * 2; }
+
+  function setPlayers(list) {
+    var want = [], i, k, f, same;
+    list = list || [];
+    for (i = 0; i < list.length; i++) {
+      k = list[i];
+      if (typeof k === 'number' && k >= 0 && k === Math.floor(k) && want.indexOf(k) < 0 &&
+          (!flocks.length || k < flocks.length)) want.push(k);
+    }
+    same = want.length === playerList.length;
+    for (i = 0; same && i < want.length; i++) if (want[i] !== playerList[i] || !flocks[want[i]] || !flocks[want[i]].pl) same = false;
+    if (same) return;
+    // someone left: the computer takes the flock back
+    for (i = 0; i < flocks.length; i++) {
+      f = flocks[i];
+      if (f.pl && want.indexOf(i) < 0) {
+        f.pl = null;
+        showBirds(f, f.birds.length);
+        hide(f, 'waiting', cfg('respawn', 4));
+      }
+    }
+    for (k in playerInputs) if (want.indexOf(+k) < 0) delete playerInputs[k];
+    for (k in players) if (want.indexOf(+k) < 0) delete players[k];
+    playerList.length = 0;
+    for (i = 0; i < want.length; i++) {
+      k = want[i];
+      playerList.push(k);
+      if (!playerInputs[k]) playerInputs[k] = newInput();
+      f = flocks[k];
+      if (f && !f.pl) {
+        f.pl = newPlayer(f);
+        hide(f, 'waiting', 0);
+        resetPlayer(f);
+      }
+      if (f) players[k] = f.pl.info;
+    }
+    if (!playerList.length) api.jamT = 0;
+  }
+  function setPlayer(i) { setPlayers(i >= 0 ? [i] : []); }
+
+  function firstPlayer() {
+    var k;
+    if (playerList.length) return players[playerList[0]] || null;
+    for (k in players) return players[k];                    // a remote device: filled by applySnapshot
+    return null;
+  }
+
+  // Where a pick on the ambush map (-1..1 each way) sits in the world. Shared with BS.BirdUI so
+  // the map, the preview and the real launch agree. Slides off high ridges towards the course.
+  function spotFor(s, px, py, out) {
+    var hx = Math.sin(s.yaw), hz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);
+    var side = unit(px) * P.spotSide, ahead = P.spotNear + (unit(py) + 1) / 2 * (P.spotFar - P.spotNear), i, g;
+    for (i = 0; i < 6; i++) {
+      out.x = s.x + hx * ahead + rx * side;
+      out.z = s.z + hz * ahead + rz * side;
+      g = groundAt(out.x, out.z) + MIN_CLEAR;
+      if (g <= s.y + 70) break;
+      side *= 0.7;
+    }
+    out.y = Math.max(g, s.y + P.spotUp);
+    return out;
+  }
+
+  function unit(v) { return typeof v === 'number' && v === v ? clamp(v, -1, 1) : 0; }
+
+  function down(f, why, wait) {
+    var o = f.pl.info;
+    o.phase = 'down'; o.why = why; o.timer = wait; o.queued = false; o.tired = 0;
+    if (o.species !== 2 || why === 'hit') o.abilityT = 0;    // a pelican keeps its heavy hit until it lands or runs out
+  }
+
+  function useAbility(f, s) {
+    var o = f.pl.info, dx = f.x - s.x, dy = f.y - s.y, dz = f.z - s.z;
+    if (o.fury < 1) return;
+    if (o.species === 0) o.abilityT = P.frenzyTime;
+    else if (o.species === 1) {
+      if (dx * dx + dy * dy + dz * dz > P.jamRange * P.jamRange) return;    // out of earshot: keep the fury
+      o.abilityT = P.jamTime; o.jam = P.jamTime;
+    } else o.abilityT = P.heavyTime;
+    o.fury = 0;
+  }
+
+  function refreshJam() {
+    var i, j = 0;
+    for (i = 0; i < playerList.length; i++) j = Math.max(j, players[playerList[i]].jam);
+    api.jamT = j;
+  }
+
+  function updatePlayer(f, dt, t, s, active, pvx, pvy, pvz) {
+    var pl = f.pl, o = pl.info, inp = playerInputs[f.index];
+    var ix = unit(inp.x), iy = unit(inp.y), dive = !!inp.dive, abil = !!inp.ability, go = !!inp.go;
+    var fast, turn, relx, rely, relz, dist, d2, r, along, sp, yaw, pit, cp, g, rw;
+    inp.dive = false; inp.ability = false; inp.go = false;
+
+    rw = BS.World && BS.World.runway;
+    o.block = active ? '' : (rw && s.z < rw.zStart + 1000 ? 'airport' : 'takeoff');
+    if (o.abilityT > 0) o.abilityT = Math.max(0, o.abilityT - dt);
+    if (o.jam > 0) o.jam = Math.max(0, o.jam - dt);
+    if (o.tired > 0) o.tired = Math.max(0, o.tired - dt);
+    if (active) o.fury = Math.min(1, o.fury + P.furyRate * dt);
+    if (o.birds < o.birdsMax) {
+      pl.grow += dt;
+      if (pl.grow >= P.regrow) { pl.grow = 0; o.birds++; showBirds(f, o.birds); }
+    }
+
+    if (o.phase === 'down') {
+      o.timer = Math.max(0, o.timer - dt);
+      if (o.timer <= 0) {
+        o.phase = 'pick';
+        hide(f, 'waiting', 0);
+      }
+    }
+    if (o.phase === 'pick' || o.phase === 'down') {
+      if (go) o.queued = true;                               // pressed early: remembered
+      if (o.block === 'airport') o.queued = false;
+    }
+    if (o.phase === 'pick') {
+      spotFor(s, inp.pickX, inp.pickY, f);
+      face(f, s);
+      o.timer = active ? Math.max(0, P.safeStart - t) : 0;
+      if (o.queued && active && o.timer <= 0) {
+        o.queued = false; o.phase = 'fly'; o.why = ''; o.timer = 0;
+        pl.near = false; pl.diveT = 0;
+        f.speed = P.speed;
+        appear(f);
+      } else {
+        copyInfo(f, o);
+        return;
+      }
+    }
+    if (f.state === 'hit' || f.state === 'waiting') return;
+
+    f.age += dt;
+    relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
+
+    if (f.state === 'approach' || f.state === 'dive') {
+      if (!active) {
+        startLeaving(f);
+        down(f, o.block, 3);
+      } else {
+        if (abil) useAbility(f, s);
+        if (dive && f.state === 'approach' && o.tired <= 0) { f.state = 'dive'; o.phase = 'dive'; pl.diveT = P.diveTime; }
+        fast = o.species === 0 && o.abilityT > 0;
+        turn = fast ? P.frenzyTurn : 1;
+        if (f.state === 'dive') {
+          pl.diveT -= dt;
+          o.timer = Math.max(0, pl.diveT);
+          if (pl.diveT <= 0) {                               // ran out before it got there
+            f.state = 'approach'; o.phase = 'fly'; o.tired = P.tired; o.timer = 0;
+          }
+        }
+        if (f.state === 'dive') {
+          sp = P.diveSpeed * (fast ? P.frenzySpeed : 1);
+          turnBy(f, ix * P.diveSteer * turn * dt, iy * P.diveSteer * turn * dt);
+          if (!s.decoy) chase(f, s, pvx, pvy, pvz, f.speed, P.home * turn * dt);
+        } else {
+          sp = (o.tired > 0 ? P.tiredSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
+          yaw = Math.atan2(f.dx, -f.dz) + ix * P.turn * turn * dt;
+          pit = Math.asin(clamp(f.dy, -1, 1));
+          if (iy || ix) pit += clamp(iy * P.climb - pit, -1.4 * turn * dt, 1.4 * turn * dt);
+          cp = Math.cos(pit);
+          f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
+          if (!ix && !iy && !s.decoy) chase(f, s, pvx, pvy, pvz, f.speed, P.assist * dt);
+        }
+        f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
+      }
+    }
+    if (f.state === 'missed') {
+      steer(f, Math.cos(s.yaw) * f.side * 0.86, 0.5, Math.sin(s.yaw) * f.side * 0.86, PEEL_TURN * dt);
+    } else if (f.state === 'leaving') {
+      steer(f, f.side * Math.cos(s.yaw) * 0.7, 0.7, f.side * Math.sin(s.yaw) * 0.7, PEEL_TURN * dt);
+    } else if (f.state === 'scattered') {
+      f.timer = Math.max(0, f.timer - dt);
+      f.spread += (2.2 - f.spread) * Math.min(1, 2 * dt);
+    }
+
+    f.x += f.dx * f.speed * dt;
+    f.y += f.dy * f.speed * dt;
+    f.z += f.dz * f.speed * dt;
+    g = groundAt(f.x, f.z);
+    if (f.state === 'dive') { if (f.y < g + 2) f.y = g + 2; }
+    else if (f.y < g + FLY_CLEAR) f.y += Math.min(g + FLY_CLEAR - f.y, 60 * dt);
+    if (f.y > P.ceiling) f.y = P.ceiling;
+
+    relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
+    dist = Math.sqrt(relx * relx + rely * rely + relz * relz);
+
+    if (f.state === 'approach' || f.state === 'dive') {
+      d2 = sweep(f, relx, rely, relz);
+      r = Math.max(P.minReach, cfg('hitRadius', 9) * P.reach) * (0.8 + 0.2 * o.birds / o.birdsMax);
+      if (o.species === 2 && o.abilityT > 0) r *= P.heavyReach;
+      if (s.decoy) d2 = Infinity;                            // the plane is hidden: nothing there to hit
+      if (d2 <= r * r) {
+        strike(f, true, o.species === 2 && o.abilityT > 0);
+        fxFeathers(f.x, f.y, f.z, pvx * 0.55, pvy * 0.55, pvz * 0.55, f.index);
+        o.fury = Math.min(1, o.fury + P.furyHit);
+        o.birds = Math.max(Math.min(P.minBirds, o.birdsMax), o.birds - P.hitLoss);
+        pl.grow = 0;
+        showBirds(f, o.birds);
+        hide(f, 'hit', P.waitHit);
+        down(f, 'hit', P.waitHit);
+        copyInfo(f, o);
+        return;
+      }
+      if (d2 <= P.nearDist * P.nearDist) pl.near = true;
+      along = (relx * pvx + rely * pvy + relz * pvz) / (s.speed || 1);
+      if (along < -P.past) {
+        startMissed(f, relx * Math.cos(s.yaw) + relz * Math.sin(s.yaw));
+        if (pl.near) {
+          o.fury = Math.min(1, o.fury + P.furyNear);
+          if (events.length < 16) events.push({ type: 'near', flock: f.index });
+        }
+        down(f, pl.near ? 'near' : 'miss', P.waitMiss);
+      } else if (dist > P.lost) {
+        startMissed(f, 0);
+        down(f, 'lost', P.waitMiss);
+      }
+    }
+    copyInfo(f, o);
+    pose(f, dt, dist);
+  }
+
+  function turnBy(f, a, b) {
+    var yaw = Math.atan2(f.dx, -f.dz) + a, pit = clamp(Math.asin(clamp(f.dy, -1, 1)) + b, -1.2, 1.2), c = Math.cos(pit);
+    f.dx = Math.sin(yaw) * c; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * c;
+  }
+
+  function copyInfo(f, o) {
+    o.x = f.x; o.y = f.y; o.z = f.z; o.dx = f.dx; o.dy = f.dy; o.dz = f.dz;
+    o.speed = o.phase === 'pick' ? 0 : f.speed;
+  }
+
+  function takeEvents() { return events.length ? events.splice(0, events.length) : []; }
+  function takeEvent() { return events.length ? events.shift().type : null; }
+
+  // What the computer pilot can see coming. Entries and the array are reused.
+  var threatPool = [], threatList = [];
+  function threats(s) {
+    var i, f, e, dx, dy, dz, hx, hz;
+    threatList.length = 0;
+    if (!s) return threatList;
+    hx = Math.sin(s.yaw); hz = -Math.cos(s.yaw);
+    for (i = 0; i < flocks.length; i++) {
+      f = flocks[i];
+      if (f.state !== 'approach' && f.state !== 'dive') continue;
+      dx = f.x - s.x; dy = f.y - s.y; dz = f.z - s.z;
+      e = threatPool[threatList.length];
+      if (!e) { e = { ahead: 0, side: 0, dist: 0, diving: false, y: 0, flock: 0 }; threatPool.push(e); }
+      e.ahead = dx * hx + dz * hz;
+      if (e.ahead < -20) continue;
+      e.side = dx * -hz + dz * hx;
+      e.dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      e.diving = f.state === 'dive'; e.y = f.y; e.flock = i;
+      threatList.push(e);
+    }
+    return threatList;
+  }
+
+  // =====================================================================================
+  // Co-op: the pilot's device sends snapshot(), the others draw it with applySnapshot().
+  // One row per flock: [state, x, y, z, yaw, pitch, speed, birds] and, for a flock steered by
+  // a person, also [phase, timer, fury, ability, jam, tired, why, block, queued].
+  // =====================================================================================
+  var STATES = ['waiting', 'approach', 'dive', 'hit', 'missed', 'scattered', 'leaving'];
+  var PHASES = ['pick', 'fly', 'dive', 'down'];
+  var WHYS = ['', 'hit', 'near', 'miss', 'scatter', 'lost', 'airport', 'takeoff'];
+  var BLOCKS = ['', 'takeoff', 'airport'];
+
+  function r1(v) { return Math.round(v * 10) / 10; }
+  function r2(v) { return Math.round(v * 100) / 100; }
+
+  function snapshot() {
+    var out = [], i, f, o, row;
+    for (i = 0; i < flocks.length; i++) {
+      f = flocks[i];
+      if (!f.pl && (f.state === 'waiting' || f.state === 'hit')) {
+        out.push([STATES.indexOf(f.state), r1(f.x), r1(f.y), r1(f.z)]);
+        continue;
+      }
+      row = [STATES.indexOf(f.state), r1(f.x), r1(f.y), r1(f.z), r2(Math.atan2(f.dx, -f.dz)),
+        r2(Math.asin(clamp(f.dy, -1, 1))), Math.round(f.speed), f.bodies.count];
+      if (f.pl) {
+        o = f.pl.info;
+        row.push(PHASES.indexOf(o.phase), r1(o.timer), r2(o.fury), r1(o.abilityT), r1(o.jam), r1(o.tired),
+          Math.max(0, WHYS.indexOf(o.why)), BLOCKS.indexOf(o.block), o.queued ? 1 : 0);
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  // Anything from the network is untrusted: numbers only, inside sane limits.
+  function num(v, a, b) { return typeof v === 'number' && v === v ? clamp(v, a, b) : (a > 0 ? a : b < 0 ? b : 0); }
+
+  function applySnapshot(snap, dt, plane) {
+    var i, f, row, s, st, w, fresh, dx, dy, dz, dist, k, cp, jam = 0, last, o;
+    if (!(dt > 0)) dt = 0.001;
+    if (dt > 0.1) dt = 0.1;
+    if (!snap || !snap.length) return;
+    s = plane || (BS.Game && BS.Game.state) || null;
+    for (i = 0; i < flocks.length; i++) {
+      f = flocks[i]; row = snap[i];
+      if (!row || typeof row.length !== 'number') { if (f.group.visible) hide(f, 'waiting', 0); delete players[i]; continue; }
+      w = f.net;
+      if (!w) w = f.net = { row: null, st: '', x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1, sp: 0, age: 0, birds: f.birds.length, info: null };
+      if (row !== w.row) {                                   // a new object: does it say anything new?
+        last = w.row; fresh = !last || last.length !== row.length;
+        for (k = 0; !fresh && k < row.length; k++) if (row[k] !== last[k]) fresh = true;
+        w.row = row;
+        if (fresh) {
+          w.age = 0;
+          w.x = num(row[1], -5000, 5000); w.y = num(row[2], -100, 2000); w.z = num(row[3], -12000, 5000);
+          k = num(row[4], -7, 7); cp = num(row[5], -1.57, 1.57);
+          w.dx = Math.sin(k) * Math.cos(cp); w.dy = Math.sin(cp); w.dz = -Math.cos(k) * Math.cos(cp);
+          w.sp = num(row[6], 0, 120);
+          w.birds = row.length > 7 ? Math.round(num(row[7], 1, f.birds.length)) : f.birds.length;
+          st = STATES[num(row[0], 0, STATES.length - 1)] || 'waiting';
+          if (st !== w.st) changeState(f, w, st, s);
+          if (f.bodies.count !== w.birds) showBirds(f, w.birds);
+          readInfo(f, w, row);
+        }
+      }
+      w.age += dt;
+      o = w.info;
+      if (o) {                                               // keep the player's timers running between snapshots
+        if (o.phase === 'down' || o.phase === 'dive') o.timer = Math.max(0, o.timer - dt);
+        o.jam = Math.max(0, o.jam - dt); o.abilityT = Math.max(0, o.abilityT - dt); o.tired = Math.max(0, o.tired - dt);
+        jam = Math.max(jam, o.jam);
+      }
+      if (f.group.visible) {
+        f.age += dt;
+        if (w.age < 1) {                                     // dead reckoning, for up to a second of silence
+          f.x += w.dx * w.sp * dt; f.y += w.dy * w.sp * dt; f.z += w.dz * w.sp * dt;
+        }
+        k = Math.min(w.age, 1) * w.sp;
+        dx = w.x + w.dx * k - f.x; dy = w.y + w.dy * k - f.y; dz = w.z + w.dz * k - f.z;
+        if (dx * dx + dy * dy + dz * dz > 120 * 120) k = 1; else k = 1 - Math.exp(-9 * dt);
+        f.x += dx * k; f.y += dy * k; f.z += dz * k;
+        steer(f, w.dx, w.dy, w.dz, 3.5 * dt);
+        f.speed = w.sp;
+        if (f.state === 'scattered') { f.timer = Math.max(0, f.timer - dt); f.spread += (2.2 - f.spread) * Math.min(1, 2 * dt); }
+        dist = 400;
+        if (s) { dx = f.x - s.x; dy = f.y - s.y; dz = f.z - s.z; dist = Math.sqrt(dx * dx + dy * dy + dz * dz); }
+        pose(f, dt, dist);
+      }
+      if (o) {
+        if (o.phase === 'pick' || !f.group.visible) { f.x = w.x; f.y = w.y; f.z = w.z; f.dx = w.dx; f.dy = w.dy; f.dz = w.dz; }
+        copyInfo(f, o);
+      }
+    }
+    api.jamT = jam;
+  }
+
+  function changeState(f, w, st, s) {
+    var was = w.st, air = st !== 'waiting' && st !== 'hit';
+    w.st = st;
+    if (!air) {
+      if (st === 'hit' && was && was !== 'waiting') fxFeathers(w.x, w.y, w.z, w.dx * 10, w.dy * 10, w.dz * 10, f.index);
+      hide(f, st, 0);
+      return;
+    }
+    if (!f.group.visible) { f.x = w.x; f.y = w.y; f.z = w.z; f.dx = w.dx; f.dy = w.dy; f.dz = w.dz; appear(f); }
+    if (st === 'scattered') { startScatter(f, s || w); f.dx = w.dx; f.dy = w.dy; f.dz = w.dz; }
+    f.state = st;
+    f.halo.visible = st === 'approach' || st === 'dive';
+  }
+
+  function readInfo(f, w, row) {
+    var o;
+    if (row.length < 17) { w.info = null; if (!f.pl) delete players[f.index]; return; }
+    o = w.info || (w.info = newInfo(f));
+    players[f.index] = o;
+    o.phase = PHASES[num(row[8], 0, 3)] || 'pick';
+    o.timer = num(row[9], 0, 30); o.fury = num(row[10], 0, 1); o.abilityT = num(row[11], 0, 30);
+    o.jam = num(row[12], 0, 10); o.tired = num(row[13], 0, 10);
+    o.why = WHYS[num(row[14], 0, WHYS.length - 1)] || ''; o.block = BLOCKS[num(row[15], 0, 2)] || '';
+    o.queued = row[16] === 1;
+    o.birds = w.birds;
   }
 
   function horn(s) {
@@ -971,6 +1444,7 @@ window.BS = window.BS || {};
       dx = f.x - s.x; dy = f.y - s.y; dz = f.z - s.z;
       if (dx * dx + dy * dy + dz * dz <= r * r) {
         startScatter(f, s);
+        if (f.pl) down(f, 'scatter', P.waitScatter);
         count++;
       }
     }
@@ -990,12 +1464,28 @@ window.BS = window.BS || {};
     return best === Infinity ? Infinity : Math.sqrt(best);
   }
 
-  BS.Birds = {
-    init: init,
-    reset: reset,
-    update: update,
-    horn: horn,
-    nearest: nearest,
-    flocks: flocks        // read-only peek for debugging or a radar: {state,x,y,z,...}
-  };
+  api.init = init;
+  api.reset = reset;
+  api.update = update;
+  api.horn = horn;
+  api.nearest = nearest;
+  api.flocks = flocks;               // read-only peek for debugging or a radar: {state,x,y,z,...}
+  // flocks steered by people
+  api.setPlayers = setPlayers;
+  api.setPlayer = setPlayer;
+  api.players = players;
+  api.playerInputs = playerInputs;
+  Object.defineProperty(api, 'player', { enumerable: true, get: firstPlayer });
+  Object.defineProperty(api, 'playerInput', { enumerable: true, get: function () { return playerList.length ? playerInputs[playerList[0]] : null; } });
+  api.jamT = 0;
+  api.takeEvent = takeEvent;
+  api.takeEvents = takeEvents;
+  api.threats = threats;
+  api.spotFor = spotFor;             // (plane, pickX, pickY, out) -> out {x,y,z}
+  api.viewFlock = -1;                // the flock this screen follows: drawn without a marker ring
+  api.dials = P;
+  // co-op
+  api.snapshot = snapshot;
+  api.applySnapshot = applySnapshot;
+  BS.Birds = api;
 })();
