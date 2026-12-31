@@ -12,7 +12,7 @@
   var rollT = 0, shieldT = 0, dodges = 0;   // barrel-roll dodge and ring shield
   var boostT = 0, baseThrust = C.thrust, BOOST_TIME = 4;      // ring power-ups: shield, speed boost, air burst
   var RING_POWER = ['shield', 'boost', 'burst'];
-  var SHIELD_TIME = 4, ROLL_CD = 4, rollCd = 0, power = null, wantRoll = false, wantPower = false;
+  var SHIELD_TIME = 4, ROLL_CD = 4, rollCd = 0, power = null, wantRoll = false, wantPower = false, closeShaves = 0;
   var POWER_NAME = { shield: 'SHIELD', boost: 'BOOST', burst: 'AIR BURST' };
   var role = 'pilot', myFlock = 0, birdScore = 0, nearMiss = 0, myStrikes = 0, myBumps = 0;   // 'birds' = play as a flock against the computer pilot
   var FLOCK_NAMES = ['Seagulls', 'Galahs', 'Pelicans'];
@@ -57,6 +57,7 @@
     BS.FX.init(scene);
     BS.Atmos.init(scene);
     if (BS.Cover) BS.Cover.init(scene);
+    if (BS.Obstacles) BS.Obstacles.init(scene);
     if (BS.World.depRunway) C.start.throttle = 0;              // start parked: the pilot pushes the levers
     if (BS.Instruments) { BS.Instruments.init($('instr')); BS.Instruments.setVisible(false); }
     BS.Input.init($('controls'));
@@ -160,7 +161,7 @@
     }
     C.dragK = baseDrag; C.hitRadius = baseHit; C.thrust = baseThrust; boostT = 0; lowF = 0; highF = 0;
     rollT = 0; shieldT = 0; dodges = 0; skimT = 0; landedOn = 'runway'; hardLanding = false;
-    rollCd = 0; power = null; wantRoll = false; wantPower = false; $('abil').style.display = 'none';
+    closeShaves = 0; rollCd = 0; power = null; wantRoll = false; wantPower = false; $('abil').style.display = 'none';
     birdScore = 0; nearMiss = 0; myStrikes = 0; myBumps = 0;
     if (BS.Birds.setPlayer) BS.Birds.setPlayer(birdMode() ? myFlock : -1);
     if (BS.AutoPilot) BS.AutoPilot.reset();
@@ -168,6 +169,7 @@
     input.x = 0; input.y = 0; s.gearDown = true; gearWas = true; snd('takeoffRumble', 0); snd('cover', 0);
     airT = 0; lastWarn = ''; hull = hullMax; hideT = 0; decoy = null; coverKind = null; bumps = 0;
     if (BS.Cover) BS.Cover.clear();
+    if (BS.Obstacles) BS.Obstacles.reset();
     $('cover').style.display = 'none';
     t = 0; score = 0; ringsHit = 0; hornCd = 0; splatT = 0; birdHits = 0;
     bridgeDone = false; underBridge = false; smooth = false; splatted = false; hinted = {}; grace = 0;
@@ -302,6 +304,7 @@
       if (sys) rows.push([sys + ' of 3 systems working', sys * S.system]);
       if (hull > 0) rows.push(['Hull points left: ' + hull, hull * S.system]);
     }
+    if (closeShaves) rows.push(['Close shaves: ' + closeShaves, closeShaves * 5]);
     if (dodges) rows.push(['Birds dodged: ' + dodges, dodges * 5]);
     rows.push(['Bird strikes taken', birdHits + (bumps ? ' (+' + bumps + ' bumps)' : '')]);
     if (birdMode()) {
@@ -376,9 +379,14 @@
     C.thrust = baseThrust * (boostT > 0 ? 2 : 1);
     C.dragK = baseDrag * (1 - 0.24 * lowF) * (boostT > 0 ? 0.72 : 1);
     C.hitRadius = baseHit * (1 - 0.45 * lowF + 0.4 * highF);
-    var prevZ = s.z;
+    var prevZ = s.z, prevX = s.x, prevY = s.y;
     BS.Flight.step(s, input, dt);
     t += dt; airT += dt;
+
+    // obstacles: a hit ends the flight, a close pass scores
+    var ob = BS.Obstacles && BS.Obstacles.check(prevX, prevY, prevZ, s);
+    if (ob && ob.hit) return crash(ob.why);
+    if (ob && ob.near) { score += 5; closeShaves++; snd('whoosh'); toast('CLOSE SHAVE! +5', 1); }
 
     // rings
     for (i = 0; i < W.rings.length; i++) {
@@ -556,6 +564,7 @@
     if (splatT > 0) { splatT -= dt; if (splatT <= 0.6) $('splat').style.opacity = 0; }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
     BS.World.update(dt, now / 1000);
+    if (BS.Obstacles) BS.Obstacles.update(dt, now / 1000);
     BS.PlaneView.update(s, dt); BS.PlaneView.updateFx(dt);
     BS.FX.update(dt);
     BS.Atmos.update(dt, s, mode === 'fly' || mode === 'rollout' || mode === 'takeoff', mode === 'rollout' || mode === 'takeoff');
