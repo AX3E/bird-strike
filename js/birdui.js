@@ -305,7 +305,7 @@ window.BS = window.BS || {};
       camBank += (Math.sin(p.roll || 0) * 0.35 - camBank) * (1 - Math.exp(-4.5 * dt));
       // closes in and widens with speed, eased twice over so starting or stopping a boost never kicks
       k = p.speed || 0; camSpeed += (k - camSpeed) * (snapNext || camMode !== 'chase' ? 1 : 1 - Math.exp(-4 * dt));
-      sp = clamp((camSpeed - 66) / 42, 0, 1);
+      k = BS.Birds.dials.flyers[p.species]; sp = clamp((camSpeed - k.speed) / (k.dive - k.speed), 0, 1);
       camDist += (CAM_BACK * (1 - 0.15 * sp) - camDist) * (1 - Math.exp(-2.5 * dt));
       cp = Math.cos(camPitch);
       d = camDist;

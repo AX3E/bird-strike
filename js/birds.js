@@ -34,28 +34,29 @@ window.BS = window.BS || {};
   // ---- dials for flocks steered by people ----
   var P = {
     // Flying: the plane's own flight controls (BS.Flight.attitude), but every kind of bird has its own speed and agility.
-    // No homing: the flock only ever goes where its player points it. speed = cruising, dive = boosting (m/s): slower than
-    // the plane (about 75), but a boost runs it down. turn = how tightly a bank turns.
+    // No homing: the flock only ever goes where its player points it. speed = cruising, dive = boosting (m/s): cruising
+    // just keeps up with the plane (about 75), so a miss is not the end of the chase, and a boost runs it down. turn = how tightly a bank turns.
     // maxBank = the steepest lean (radians), at full stick: they never roll over.
     flyers: [
-      { speed: 66, dive: 112, rollRate: 2.4, pitchRate: 1.3, maxPitch: 1, maxBank: 1.15, turn: 4.6 },      // magpie: quick and nimble
-      { speed: 64, dive: 108, rollRate: 2.1, pitchRate: 1.15, maxPitch: 1, maxBank: 1.1, turn: 4 },      // galah: the all-rounder
-      { speed: 60, dive: 104, rollRate: 1.65, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1, turn: 3.4 }         // pelican: big, slow and steady
+      { speed: 84, dive: 124, rollRate: 2.4, pitchRate: 1.3, maxPitch: 1, maxBank: 1.15, turn: 4.6 },      // magpie: quick and nimble
+      { speed: 81, dive: 120, rollRate: 2.1, pitchRate: 1.15, maxPitch: 1, maxBank: 1.1, turn: 4 },      // galah: the all-rounder
+      { speed: 78, dive: 116, rollRate: 1.65, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1, turn: 3.4 }         // pelican: big, slow and steady
     ],
     stick: 8,                    // how quickly the flock takes up the stick
     climbCost: 0.2,              // share of speed lost in a vertical climb, and gained in a dive
     clear: 7,                    // lowest height over the ground, metres
-    slowFrom: 230, slowTo: 70, slowBy: 0.22,   // closing in from ahead: starts to ease off at the first distance, fully by the second, by this share
-    boostTime: 6, boostRefill: 3.5,    // seconds of boost in a full meter, and seconds to refill it
+    keepUp: 800, pace: 10, gain: 38,   // chasing within this distance (m): at least this much faster than the plane, cruising and boosting
+    slowFrom: 320, slowTo: 120, slowBy: 0.5, trail: 220, trailBy: 24,   // closing in from ahead: starts to ease off at the first distance, fully by the second, by this share
+    boostTime: 6, boostRefill: 2.5,    // seconds of boost in a full meter, and seconds to refill it
     boostTurn: 0.85, boostMin: 0.15,   // how much turning is left while boosting; least charge to start
-    reach: 1.45, minReach: 7,   // strike radius: share of CFG.hitRadius, and a floor in metres
-    nearDist: 30,                // passing this close without a strike is a near miss
+    reach: 3.5, minReach: 21,   // strike radius: share of CFG.hitRadius, and a floor in metres: about as wide as the flock looks
+    nearDist: 46,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
-    waitHit: 4, waitReform: 1, waitScatter: 3.5,     // seconds until the next ambush can launch
+    waitHit: 3, waitReform: 1, waitScatter: 3.5,     // seconds until the next ambush can launch
     safeStart: 3,                // seconds after take-off before a flock may launch
     spotNear: 380, spotFar: 1500, spotSide: 550, spotUp: 15, spotHigh: 95, spotLow: -70,   // the ambush map, metres from the plane
     ceiling: 460,
-    furyRate: 0.035, furyNear: 0.3, furyHit: 0.35,
+    furyRate: 0.05, furyNear: 0.3, furyHit: 0.35,
     frenzyTime: 3, frenzySpeed: 1.35, frenzyTurn: 1.7,
     jamTime: 2, jamRange: 480,
     heavyTime: 12, heavyReach: 1.05,
@@ -1281,9 +1282,16 @@ window.BS = window.BS || {};
         if (f.state === 'approach' || f.state === 'dive') {
           k = f.state === 'dive';
           o.boost = clamp(o.boost + (k ? -dt / P.boostTime : dt / P.boostRefill), 0, 1);
-          sp = (k ? P.flyers[o.species].dive : P.flyers[o.species].speed) * (fast ? P.frenzySpeed : 1) * (1 - P.climbCost * f.dy) * api.slow;
-          // ease off close to the plane, so there is time to line up the last part
-          if (!pl.passed) sp *= 1 - P.slowBy * clamp((P.slowFrom - Math.sqrt((f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y) + (f.z - s.z) * (f.z - s.z))) / (P.slowFrom - P.slowTo), 0, 1);
+          sp = k ? P.flyers[o.species].dive : P.flyers[o.species].speed;
+          r = Math.sqrt((f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y) + (f.z - s.z) * (f.z - s.z));
+          along = f.dx * pvx + f.dy * pvy + f.dz * pvz > 0;    // flying the plane's way: chasing it, not meeting it
+          // however fast the plane is, a flock chasing it can keep up, and a boost gains on it
+          if (along && r < P.keepUp) sp = Math.max(sp, (s.speed || 0) + (k ? P.gain : P.pace));
+          sp *= (fast ? P.frenzySpeed : 1) * (1 - P.climbCost * f.dy) * api.slow;
+          // ease off close to the plane, so there is time to line up the last part. Coming up from behind, do not rush past
+          // it: match its speed and close in steadily. This only ever changes the speed, never where the flock points.
+          if (along) { if (r < P.trail) sp = Math.min(sp, (s.speed || 0) + P.trailBy * (k ? 1.5 : 0.5) * (0.6 + r / P.trail)); }
+          else sp *= 1 - P.slowBy * clamp((P.slowFrom - r) / (P.slowFrom - P.slowTo), 0, 1);
           if (k) turn *= P.boostTurn;
           at.yaw = Math.atan2(f.dx, -f.dz); at.pitch = Math.asin(clamp(f.dy, -1, 1));
           fly(pl, o.species, ix, iy, turn, f.speed, dt);
