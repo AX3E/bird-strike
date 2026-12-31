@@ -10,10 +10,10 @@ window.BS = window.BS || {};
   var JOY = 58;                // px of thumb travel for full steering
   var DEAD = 0.1;
   var WATCH = 1.1;             // seconds the camera stays to watch after a pass, before the map returns
-  var CAM_BACK = 32, CAM_UP = 9;
-  var MAP_AHEAD = 960, MAP_BEHIND = 60, MAP_SIDE = 365;      // metres shown on the ambush map
-  var GX = 24, GY = 34;        // terrain samples on the map
-  var LINED_UP = 0.24;         // radians off the lead point that still counts as lined up
+  var CAM_BACK = 62, CAM_UP = 19;
+  var MAP_AHEAD = 1640, MAP_BEHIND = 130, MAP_SIDE = 640;      // metres shown on the ambush map
+  var GX = 34, GY = 47;        // terrain samples on the map
+  var LINED_UP = 0.34;         // radians off the lead point that still counts as lined up
   var NAMES = ['Seagulls', 'Galahs', 'Pelicans'];
   var ABILITY = [
     { name: 'FRENZY', idle: 'speed burst', on: 'faster!' },
@@ -49,6 +49,10 @@ window.BS = window.BS || {};
     '.bu-map canvas{display:block;width:100%;height:100%}',
     '.bu-go{position:absolute;right:calc(26px + env(safe-area-inset-right,0px));bottom:calc(26px + env(safe-area-inset-bottom,0px));width:116px;height:116px;background:#F2B134;color:#10233F;border:4px solid rgba(255,255,255,.75)}',
     '.bu-go b{font-size:34px}.bu-go i{font-size:12px;padding:0 8px}',
+    '.bu-hts{position:absolute;right:calc(26px + env(safe-area-inset-right,0px));bottom:calc(152px + env(safe-area-inset-bottom,0px));width:116px;display:grid;gap:4px}',
+    '.bu-ht{pointer-events:auto;touch-action:none;height:44px;border-radius:11px;background:rgba(16,35,63,.8);color:#F6F3EA;border:2px solid rgba(246,243,234,.35);font-weight:900;font-size:14px;letter-spacing:.04em;padding:0}',
+    '.bu-ht.on{background:#F6F3EA;color:#10233F;border-color:#fff}',
+    '.portrait .bu-hts{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(130px + env(safe-area-inset-bottom,0px));width:92px}',
     '.bu-go.wait{background:#16304f;color:#F6F3EA}',
     '.bu-mark{position:absolute;left:0;top:0;width:0;height:0;display:none}',
     '.bu-box{position:absolute;border:3px solid #F2B134;border-radius:12px;left:-26px;top:-26px;width:52px;height:52px;clip-path:polygon(0 0,32% 0,32% 20%,68% 20%,68% 0,100% 0,100% 32%,80% 32%,80% 68%,100% 68%,100% 100%,68% 100%,68% 80%,32% 80%,32% 100%,0 100%,0 68%,20% 68%,20% 32%,0 32%)}',
@@ -70,8 +74,8 @@ window.BS = window.BS || {};
 
   var root = null, el = {}, ctx2d = null, terrain = null, tctx = null, timg = null;
   var visible = false, cur = null, seen = null;
-  var out = { x: 0, y: 0, dive: false, ability: false, go: false, pickX: 0, pickY: 0 };
-  var pickX = 0, pickY = 0.1, joyX = 0, joyY = 0, joyId = null, joyL = 0, joyT = 0, mapId = null;
+  var out = { x: 0, y: 0, dive: false, ability: false, go: false, pickX: 0, pickY: 0, pickH: 0 };
+  var pickX = 0, pickY = -0.4, pickH = 0, joyX = 0, joyY = 0, joyId = null, joyL = 0, joyT = 0, mapId = null;
   var pDive = false, pAbil = false, pGo = false, keys = {};
   var phaseWas = '', phaseT = 0, mapT = 0, terrT = 0, terrPose = { x: 0, z: 0 }, mapW = 0, mapH = 0, vw = 0, vh = 0;
   var ghost = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0 }, ghostOn = false;
@@ -132,6 +136,12 @@ window.BS = window.BS || {};
     ctx2d = el.canvas.getContext('2d');
     terrain = document.createElement('canvas'); terrain.width = GX; terrain.height = GY;
     tctx = terrain.getContext('2d'); timg = tctx.createImageData(GX, GY);
+    // launch height: above, level with or below the plane
+    el.hts = add(el.pick, 'div', 'bu-hts');
+    el.ht = [['ABOVE', 1], ['LEVEL', 0], ['BELOW', -1]].map(function (d) {
+      var b = add(el.hts, 'button', 'bu-ht', d[0]); b._h = d[1];
+      press(b, function () { pickH = d[1]; mapT = 0; }); return b;
+    });
     el.go = add(el.pick, 'button', 'bu-b bu-go', '<b>GO</b><i></i>');
     el.goBig = el.go.querySelector('b'); el.goSub = el.go.querySelector('i');
     press(el.go, function () { pGo = true; });
@@ -165,7 +175,8 @@ window.BS = window.BS || {};
       if (!on) return;
       keys[c] = true;
       if (e.repeat) return;
-      if (c === 'Space') pDive = true;
+      if (picking() && c === 'Space') pickH = pickH === 1 ? 0 : pickH === 0 ? -1 : 1;     // cycles the launch height
+      else if (c === 'Space') pDive = true;
       else if (c === 'KeyE') pAbil = true;
       else if (c === 'Enter' || c === 'NumpadEnter') pGo = true;
     }
@@ -201,7 +212,7 @@ window.BS = window.BS || {};
 
   // map pixels <-> pick values
   function mapPick(e) {
-    var r = el.map.getBoundingClientRect(), n = dial('spotNear', 380), f = dial('spotFar', 900);
+    var r = el.map.getBoundingClientRect(), n = dial('spotNear', 380), f = dial('spotFar', 1500);
     var side = ((e.clientX - r.left) / r.width * 2 - 1) * MAP_SIDE;
     var ahead = (1 - (e.clientY - r.top) / r.height) * (MAP_AHEAD + MAP_BEHIND) - MAP_BEHIND;
     pickX = clamp(side / dial('spotSide', 300), -1, 1);
@@ -217,7 +228,7 @@ window.BS = window.BS || {};
     if (visible) snapNext = true;
   }
   function reset() {
-    pickX = 0; pickY = 0.1; phaseWas = ''; phaseT = 0; ghostOn = false; seen = null; cur = null; camMode = '';
+    pickX = 0; pickY = -0.4; phaseWas = ''; phaseT = 0; ghostOn = false; seen = null; cur = null; camMode = '';
     terrT = 0; mapT = 0; pDive = pAbil = pGo = false; joyUp();
   }
   function cameraSnap() { snapNext = true; }
@@ -229,7 +240,7 @@ window.BS = window.BS || {};
     out.x = kx || joyX;
     out.y = clamp((ky || joyY) * (inv ? -1 : 1), -1, 1);
     out.dive = pDive; out.ability = pAbil; out.go = pGo;
-    out.pickX = pickX; out.pickY = pickY;
+    out.pickX = pickX; out.pickY = pickY; out.pickH = pickH;
     pDive = pAbil = pGo = false;
     return out;
   }
@@ -265,7 +276,7 @@ window.BS = window.BS || {};
       wantP.set(s.x - Math.sin(s.yaw) * d, s.y + d * 0.35, s.z + Math.cos(s.yaw) * d);
       wantL.set(s.x + Math.sin(s.yaw) * 10, s.y + 2, s.z - Math.cos(s.yaw) * 10);
     } else if (mode === 'spot') {                            // the view from the ambush spot, facing the plane
-      BS.Birds.spotFor(sp, pickX, pickY, spot);
+      BS.Birds.spotFor(sp, pickX, pickY, spot, pickH);
       dx = sp.x - spot.x; dz = sp.z - spot.z; d = Math.sqrt(dx * dx + dz * dz) || 1;
       wantP.set(spot.x - dx / d * CAM_BACK, spot.y + CAM_UP, spot.z - dz / d * CAM_BACK);
       // keep the plane clear of the map: higher on upright phones, and to the right of it on wide screens
@@ -370,6 +381,7 @@ window.BS = window.BS || {};
       text(el.goBig, p.queued ? 'OK' : t ? String(t) : 'GO');
       text(el.goSub, p.queued ? (p.block ? 'at lift-off' : 'launching') : t ? 'tap to queue' : 'launch');
       cls(el.go, 'wait', p.queued || t > 0);
+      for (t = 0; t < el.ht.length; t++) cls(el.ht[t], 'on', el.ht[t]._h === pickH);
     }
 
     dist = 0;
@@ -381,7 +393,7 @@ window.BS = window.BS || {};
         dx = lead.x - p.x; dy = lead.y - p.y; dz = lead.z - p.z;
         t = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
         lined = lead.ok && (dx * p.dx + dy * p.dy + dz * p.dz) / t > Math.cos(LINED_UP);
-        reach = dial('diveTime', 1.9) * 0.92;
+        reach = dial('diveTime', 2.3) * 0.92;
         now = lined && lead.t < reach && !o.cover && p.tired <= 0;
       }
     }
@@ -436,7 +448,7 @@ window.BS = window.BS || {};
   }
 
   function chip(p, o, now, lined, onMap, portrait) {
-    var a = '', b = '', hot = false, W = { hit: 'Contact! Re-forming ahead', near: 'So close! Re-forming ahead',
+    var a = '', b = '', t, hot = false, W = { hit: 'Contact! Re-forming ahead', near: 'So close! Re-forming ahead',
       miss: 'Missed. Re-forming ahead', scatter: 'Blown apart! Regrouping', lost: 'You lost the plane. Re-forming ahead' };
     if (!p) { show(el.chip, false); return; }
     if (p.block === 'airport') { a = 'Airport zone: hunt over'; b = 'Birds are kept away so planes can land safely'; }
@@ -450,6 +462,7 @@ window.BS = window.BS || {};
     else if (p.tired > 0) a = 'Dived too early. Catch your breath';
     else if (now) { a = 'Dive now!'; hot = true; }
     else a = lined ? 'Lined up. Hold it...' : 'Put the ring on the diamond';
+    if (!b && onMap) { t = Math.round((spot.y - (seen || o.plane).y) / 5) * 5; b = 'Launching ' + (Math.abs(t) < 20 ? 'level with' : Math.abs(t) + ' m ' + (t > 0 ? 'above' : 'below')) + ' the plane'; }
     if (!b) b = (NAMES[p.species] || 'Flock') + ': ' + p.birds + ' of ' + p.birdsMax + ' birds';
     text(el.chipA, a); text(el.chipB, b); cls(el.chip, 'hot', hot);
     // on upright phones the map fills the lower half, so the message sits just above it
@@ -541,7 +554,7 @@ window.BS = window.BS || {};
     c.lineTo(-2, 10); c.lineTo(-3, 3); c.lineTo(-15, 6); c.lineTo(-15, 3); c.lineTo(-3, -5); c.closePath();
     c.stroke(); c.fill(); c.restore();
     // the ambush spot (after it has slid off any high ridge)
-    BS.Birds.spotFor(s, pickX, pickY, spot);
+    BS.Birds.spotFor(s, pickX, pickY, spot, pickH);
     dx = spot.x - s.x; dz = spot.z - s.z;
     x = mapX(dx * -hz + dz * hx); y = mapY(dx * hx + dz * hz);
     c.fillStyle = '#ff3b30'; c.strokeStyle = '#fff'; c.lineWidth = 3;

@@ -34,18 +34,19 @@ window.BS = window.BS || {};
   // ---- dials for flocks steered by people ----
   var P = {
     speed: 34, diveSpeed: 58,    // m/s: always slower than the plane
-    turn: 1.15, climb: 0.62,     // rad/s of turn and radians of climb at full stick
-    assist: 0.16,                // rad/s of gentle help towards the plane when the stick is centred
-    home: 0.42, diveSteer: 0.30,  // rad/s in a dive: homing, plus what the stick adds
-    diveTime: 1.9,               // seconds a dive lasts: commit too early and it runs out
-    tired: 2.8, tiredSpeed: 22,  // after a dive that ran out: seconds of recovery, and speed
-    reach: 1.05, minReach: 4.5,   // strike radius: share of CFG.hitRadius, and a floor in metres
+    turn: 0.95, climb: 0.75,     // rad/s of turn and of nose up or down at full stick, like the plane
+    maxPitch: 0.7, ease: 5,      // steepest climb or dive (radians), and how quickly the flock answers the stick
+    assist: 0.55, assistSteer: 0.22,   // rad/s of help towards the meeting point: hands off, and while steering
+    home: 0.6, diveSteer: 0.35,  // rad/s in a dive: homing, plus what the stick adds
+    diveTime: 2.3,               // seconds a dive lasts: commit too early and it runs out
+    tired: 1.6, tiredSpeed: 22,  // after a dive that ran out: seconds of recovery, and speed
+    reach: 1.25, minReach: 6,   // strike radius: share of CFG.hitRadius, and a floor in metres
     nearDist: 30,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
-    lost: 1400,                  // metres away = start again
+    lost: 2300,                  // metres away = start again
     waitHit: 4, waitMiss: 2.5, waitScatter: 3.5,     // seconds until the next ambush can launch
     safeStart: 3,                // seconds after take-off before a flock may launch
-    spotNear: 380, spotFar: 900, spotSide: 300, spotUp: 22,   // the ambush map, metres from the plane
+    spotNear: 380, spotFar: 1500, spotSide: 550, spotUp: 15, spotHigh: 95, spotLow: -70,   // the ambush map, metres from the plane
     ceiling: 460,
     furyRate: 0.035, furyNear: 0.3, furyHit: 0.35,
     frenzyTime: 3, frenzySpeed: 1.35, frenzyTurn: 1.7,
@@ -1041,9 +1042,9 @@ window.BS = window.BS || {};
     };
   }
   function newInput() {
-    return { x: 0, y: 0, dive: false, ability: false, go: false, pickX: 0, pickY: 0 };
+    return { x: 0, y: 0, dive: false, ability: false, go: false, pickX: 0, pickY: 0, pickH: 0 };
   }
-  function newPlayer(f) { return { info: newInfo(f), diveT: 0, grow: 0, near: false }; }
+  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, diveT: 0, grow: 0, near: false }; }
 
   function resetPlayer(f) {
     var o = f.pl.info, inp = playerInputs[f.index];
@@ -1104,17 +1105,19 @@ window.BS = window.BS || {};
 
   // Where a pick on the ambush map (-1..1 each way) sits in the world. Shared with BS.BirdUI so
   // the map, the preview and the real launch agree. Slides off high ridges towards the course.
-  function spotFor(s, px, py, out) {
+  // ph -1..1 is the launch height: below, level with or above the plane, never into the ground.
+  function spotFor(s, px, py, out, ph) {
     var hx = Math.sin(s.yaw), hz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);
     var side = unit(px) * P.spotSide, ahead = P.spotNear + (unit(py) + 1) / 2 * (P.spotFar - P.spotNear), i, g;
+    var h = unit(ph), up = P.spotUp + (h > 0 ? h * (P.spotHigh - P.spotUp) : -h * (P.spotLow - P.spotUp)), clear = h < 0 ? FLY_CLEAR + 2 : MIN_CLEAR;
     for (i = 0; i < 6; i++) {
       out.x = s.x + hx * ahead + rx * side;
       out.z = s.z + hz * ahead + rz * side;
-      g = groundAt(out.x, out.z) + MIN_CLEAR;
+      g = groundAt(out.x, out.z) + clear;
       if (g <= s.y + 70) break;
       side *= 0.7;
     }
-    out.y = Math.max(g, s.y + P.spotUp);
+    out.y = Math.max(g, s.y + up);
     return out;
   }
 
@@ -1146,7 +1149,7 @@ window.BS = window.BS || {};
   function updatePlayer(f, dt, t, s, active, pvx, pvy, pvz) {
     var pl = f.pl, o = pl.info, inp = playerInputs[f.index];
     var ix = unit(inp.x), iy = unit(inp.y), dive = !!inp.dive, abil = !!inp.ability, go = !!inp.go;
-    var fast, turn, relx, rely, relz, dist, d2, r, along, sp, yaw, pit, cp, g, rw;
+    var fast, turn, relx, rely, relz, dist, d2, r, along, sp, yaw, pit, cp, g, rw, k;
     inp.dive = false; inp.ability = false; inp.go = false;
 
     rw = BS.World && BS.World.runway;
@@ -1172,12 +1175,13 @@ window.BS = window.BS || {};
       if (o.block === 'airport') o.queued = false;
     }
     if (o.phase === 'pick') {
-      spotFor(s, inp.pickX, inp.pickY, f);
+      spotFor(s, inp.pickX, inp.pickY, f, inp.pickH);
       face(f, s);
       o.timer = active ? Math.max(0, P.safeStart - t) : 0;
       if (o.queued && active && o.timer <= 0) {
         o.queued = false; o.phase = 'fly'; o.why = ''; o.timer = 0;
         pl.near = false; pl.diveT = 0;
+        pl.sx = 0; pl.sy = 0;
         f.speed = P.speed;
         appear(f);
       } else {
@@ -1186,6 +1190,11 @@ window.BS = window.BS || {};
       }
     }
     if (f.state === 'hit' || f.state === 'waiting') return;
+
+    // the same stick feel as the plane: fine control near the centre, and eased so nothing snaps
+    k = 1 - Math.exp(-P.ease * dt);
+    pl.sx += (ix * (0.3 + 0.7 * Math.abs(ix)) - pl.sx) * k;
+    pl.sy += (iy * (0.3 + 0.7 * Math.abs(iy)) - pl.sy) * k;
 
     f.age += dt;
     relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
@@ -1208,16 +1217,17 @@ window.BS = window.BS || {};
         }
         if (f.state === 'dive') {
           sp = P.diveSpeed * (fast ? P.frenzySpeed : 1);
-          turnBy(f, ix * P.diveSteer * turn * dt, iy * P.diveSteer * turn * dt);
+          turnBy(f, pl.sx * P.diveSteer * turn * dt, pl.sy * P.diveSteer * turn * dt);
           if (!s.decoy) chase(f, s, pvx, pvy, pvz, f.speed, P.home * turn * dt);
         } else {
           sp = (o.tired > 0 ? P.tiredSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
-          yaw = Math.atan2(f.dx, -f.dz) + ix * P.turn * turn * dt;
+          yaw = Math.atan2(f.dx, -f.dz) + pl.sx * P.turn * turn * dt;
           pit = Math.asin(clamp(f.dy, -1, 1));
-          if (iy || ix) pit += clamp(iy * P.climb - pit, -1.4 * turn * dt, 1.4 * turn * dt);
+          pit = clamp(pit + pl.sy * P.climb * turn * dt, -P.maxPitch, P.maxPitch);
           cp = Math.cos(pit);
           f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
-          if (!ix && !iy && !s.decoy) chase(f, s, pvx, pvy, pvz, f.speed, P.assist * dt);
+          // help towards the meeting point: strong with the thumb off, light while steering
+          if (!s.decoy) chase(f, s, pvx, pvy, pvz, P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * dt);
         }
         f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
       }
