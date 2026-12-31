@@ -59,7 +59,8 @@ window.BS = window.BS || {};
     //    and nothing else does: the same rate at every angle, so there is no wall to push through.
     // Letting go levels the wings, but only near upright. Past that the plane stays exactly how the pilot
     // left it, upside down included, and never rights itself.
-    // Without R.freeRoll (the birds) part stick picks a bank and holds it, and only a full stick rolls over.
+    // With R.maxBank (the birds) the stick picks a lean, full stick is the steepest, and they never roll over.
+    // Left and right only turn them, and up and down only climb or dive, however far they lean.
     var easeR = 1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(ix)) * dt);
     if (s.rolling) {
       var turnBy = (C.rollSpin || 8) * dt;
@@ -68,9 +69,9 @@ window.BS = window.BS || {};
     } else {
       var free = R.freeRoll, from = free ? LEVEL_FROM : HOLD_FROM, to = free ? LEVEL_TO : HOLD_TO;
       var near = 1 - smooth((Math.abs(s.roll) - from) / (to - from));         // 1 near upright, 0 on its side and beyond
-      var level = direct ? 0 : free ? C.autoLevel * near * (1 - smooth(Math.abs(ix) / LEVEL_STICK))
+      var level = direct ? 0 : R.maxBank ? 1 / R.maxBank : free ? C.autoLevel * near * (1 - smooth(Math.abs(ix) / LEVEL_STICK))
         : HOLD_LEVEL * near * (1 - smooth((Math.abs(ix) - HOLD_OVER) / (1 - HOLD_OVER)));
-      var rate = free ? 1 : 1 - (1 - HOLD_SLOW) * (1 - near);
+      var rate = free || R.maxBank ? 1 : 1 - (1 - HOLD_SLOW) * (1 - near);
       s.rollVel += ((ix * rate - s.roll * level) * R.rollRate * a - s.rollVel) * easeR;
       s.roll += (s.rollVel + deadSide * DEAD_ROLL * near) * dt;
     }
@@ -86,8 +87,8 @@ window.BS = window.BS || {};
     s.pitchVel += (iy * R.pitchRate * a - s.pitchVel) * (1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(iy)) * dt));
     // The stick works in the plane's own frame: pulling back moves the nose towards the top of the
     // plane. Level, that is a climb; on its side, it is a tight turn; upside down, it is a dive.
-    s.pitch += s.pitchVel * Math.cos(s.roll) * dt;
-    s.yaw += s.pitchVel * Math.sin(s.roll) / Math.max(0.6, Math.cos(s.pitch)) * dt;
+    s.pitch += s.pitchVel * (R.maxBank ? 1 : Math.cos(s.roll)) * dt;
+    if (!R.maxBank) s.yaw += s.pitchVel * Math.sin(s.roll) / Math.max(0.6, Math.cos(s.pitch)) * dt;
     s.pitch -= s.pitch * PITCH_TRIM * (1 - smooth(Math.abs(iy) / 0.3)) * dt;
     if (!s.rolling) s.pitch -= Math.sin(s.roll) * Math.sin(s.roll) * BANK_NOSE_DROP * (1 - s.spin) * dt;   // nose drops in a bank
     s.pitch -= s.stall * STALL_NOSE_DROP * dt;                 // nose drops in a stall

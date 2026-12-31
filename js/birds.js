@@ -36,10 +36,11 @@ window.BS = window.BS || {};
     // Flying: the plane's own flight controls (BS.Flight.attitude), but every kind of bird has its own speed and agility.
     // No homing: the flock only ever goes where its player points it. speed = cruising, dive = boosting (m/s): slower than
     // the plane (about 75), but a boost runs it down. turn = how tightly a bank turns.
+    // maxBank = the steepest lean (radians), at full stick: they never roll over.
     flyers: [
-      { speed: 66, dive: 112, rollRate: 1.75, pitchRate: 0.95, maxPitch: 0.9, turn: 2.7 },      // magpie: quick and nimble
-      { speed: 64, dive: 108, rollRate: 1.55, pitchRate: 0.85, maxPitch: 0.9, turn: 2.4 },      // galah: the all-rounder
-      { speed: 60, dive: 104, rollRate: 1.2, pitchRate: 0.7, maxPitch: 0.8, turn: 2.0 }         // pelican: big, slow and steady
+      { speed: 66, dive: 112, rollRate: 1.75, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1.05, turn: 3.4 },      // magpie: quick and nimble
+      { speed: 64, dive: 108, rollRate: 1.55, pitchRate: 0.85, maxPitch: 0.9, maxBank: 1, turn: 3 },      // galah: the all-rounder
+      { speed: 60, dive: 104, rollRate: 1.2, pitchRate: 0.7, maxPitch: 0.8, maxBank: 0.9, turn: 2.6 }         // pelican: big, slow and steady
     ],
     stick: 7,                    // how quickly the flock takes up the stick
     climbCost: 0.2,              // share of speed lost in a vertical climb, and gained in a dive
@@ -1159,13 +1160,13 @@ window.BS = window.BS || {};
   // One step of a flock on its player's stick. q = { sx, sy, turn, att }: shaped and eased like the plane's stick, fine
   // near the centre, and changes of agility (boosting) are eased too, so nothing ever jolts.
   function fly(q, species, ix, iy, turn, speed, dt) {
-    var R = P.flyers[species], n = Math.max(1, Math.ceil(dt * 30 - 1e-9)), h = dt / n, k = 1 - Math.exp(-P.stick * h), e = 1 - Math.exp(-4 * h), i, c, y;
+    var R = P.flyers[species], n = Math.max(1, Math.ceil(dt * 30 - 1e-9)), h = dt / n, k = 1 - Math.exp(-P.stick * h), e = 1 - Math.exp(-4 * h), i, y;
     for (i = 0; i < n; i++) {
       q.sx += (ix * (0.25 + 0.75 * Math.abs(ix)) - q.sx) * k;
       q.sy += (iy * (0.25 + 0.75 * Math.abs(iy)) - q.sy) * k;
       q.turn += (turn - q.turn) * e;
-      c = Math.cos(q.att.roll); y = q.sy;                    // the nose eases into its steepest angle instead of stopping dead
-      if (y * c * q.att.pitch > 0) y *= 1 - c * c * (1 - clamp((R.maxPitch - Math.abs(q.att.pitch)) / 0.3, 0, 1));
+      y = q.sy;                                              // the nose eases into its steepest angle instead of stopping dead
+      if (y * q.att.pitch > 0) y *= clamp((R.maxPitch - Math.abs(q.att.pitch)) / 0.3, 0, 1);
       BS.Flight.attitude(q.att, q.sx, y, h, q.turn, R, R.turn * q.turn / Math.max(30, speed), false, 0);
     }
   }
