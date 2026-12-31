@@ -34,11 +34,12 @@ window.BS = window.BS || {};
     '.bu-b b{display:block;letter-spacing:.03em}.bu-b i{display:block;font-style:normal;font-size:10px;font-weight:700;margin-top:3px}',
     '.bu-b:active{transform:scale(.94)}',
     '.bu-dive{width:116px;height:116px;background:#D0533A;color:#fff;border:4px solid rgba(255,255,255,.6)}',
-    '.bu-dive b{font-size:25px}.bu-dive i{font-size:12px}',
+    '.bu-dive b{font-size:22px}.bu-dive i{font-size:12px}',
     '.bu-dive.off{background:#5b6675;border-color:rgba(255,255,255,.3)}',
     '.bu-dive.now{background:#ff3b30;border-color:#fff;box-shadow:0 0 0 7px rgba(255,59,48,.4),0 0 26px 8px rgba(255,120,90,.8)}',
     '.bu-abil{width:88px;height:88px;background:#16304f;color:#F6F3EA}',
     '.bu-abil b{font-size:13px}.bu-abil i{font-size:10px;opacity:.9}',
+    '.bu-dive svg{position:absolute;inset:-4px;width:calc(100% + 8px);height:calc(100% + 8px)}.bu-dive span{position:relative;display:block}',
     '.bu-abil svg{position:absolute;inset:0;width:100%;height:100%}',
     '.bu-abil span{position:relative;display:block;padding:0 9px}',
     '.bu-abil.ready{background:#3fd0f0;color:#052a36}.bu-abil.on{background:#F2B134;color:#3b2200}',
@@ -77,9 +78,9 @@ window.BS = window.BS || {};
 
   var root = null, el = {}, ctx2d = null, terrain = null, tctx = null, timg = null;
   var visible = false, cur = null, seen = null;
-  var out = { x: 0, y: 0, dive: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
+  var out = { x: 0, y: 0, boost: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
   var pickX = 0, pickY = -0.4, pickH = 0, joyX = 0, joyY = 0, joyId = null, joyL = 0, joyT = 0, mapId = null;
-  var pRef = false, pDive = false, pAbil = false, pGo = false, keys = {};
+  var boostId = null, pRef = false, pAbil = false, pGo = false, keys = {};
   var phaseWas = '', phaseT = 0, mapT = 0, terrT = 0, terrPose = { x: 0, z: 0 }, mapW = 0, mapH = 0, vw = 0, vh = 0;
   var ghost = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0 }, ghostOn = false;
   var cam = null, camMode = '', camFov = 62, snapNext = true, camYaw = 0, camPitch = 0, camBank = 0;
@@ -127,13 +128,16 @@ window.BS = window.BS || {};
     });
 
     el.btns = add(el.fly, 'div', 'bu-btns');
-    el.dive = add(el.btns, 'button', 'bu-b bu-dive', '<b>DIVE</b><i></i>');
+    el.dive = add(el.btns, 'button', 'bu-b bu-dive', '<svg viewBox="0 0 116 116"><circle cx="58" cy="58" r="52" fill="none" stroke="rgba(16,35,63,.35)" stroke-width="8"/><circle class="f" cx="58" cy="58" r="52" fill="none" stroke="#FFE08A" stroke-width="8" stroke-dasharray="327 327" transform="rotate(-90 58 58)"/></svg><span><b>BOOST</b><i></i></span>');
+    el.meter = el.dive.querySelector('.f');
     el.abil = add(el.btns, 'button', 'bu-b bu-abil', '<svg viewBox="0 0 88 88"><circle cx="44" cy="44" r="40" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="6"/><circle class="f" cx="44" cy="44" r="40" fill="none" stroke="#F2B134" stroke-width="6" stroke-dasharray="0 252" transform="rotate(-90 44 44)"/></svg><span><b></b><i></i></span>');
     el.fury = el.abil.querySelector('.f');
     el.diveSub = el.dive.querySelector('i'); el.abName = el.abil.querySelector('b'); el.abSub = el.abil.querySelector('i');
     el.ref = add(el.btns, 'button', 'bu-b bu-ref', '<b>RE-FORM</b><i>pick a new spot</i>');
     press(el.ref, function () { pRef = true; });
-    press(el.dive, function () { pDive = true; }); press(el.abil, function () { pAbil = true; });
+    el.dive.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); boostId = e.pointerId; try { el.dive.setPointerCapture(e.pointerId); } catch (err) {} });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) { el.dive.addEventListener(n, function (e) { if (e.pointerId === boostId) boostId = null; }); });
+    press(el.abil, function () { pAbil = true; });
 
     // ambush map
     el.map = add(el.pick, 'div', 'bu-map');
@@ -168,7 +172,7 @@ window.BS = window.BS || {};
     // Capture phase, so Space and E never reach the pilot's roll and power shortcuts in this mode.
     window.addEventListener('keydown', function (e) { key(e, true); }, true);
     window.addEventListener('keyup', function (e) { key(e, false); }, true);
-    window.addEventListener('blur', function () { keys = {}; joyUp(); mapId = null; });
+    window.addEventListener('blur', function () { keys = {}; joyUp(); boostId = null; mapId = null; });
   }
 
   function key(e, on) {
@@ -181,12 +185,40 @@ window.BS = window.BS || {};
       keys[c] = true;
       if (e.repeat) return;
       if (picking() && c === 'Space') pickH = pickH === 1 ? 0 : pickH === 0 ? -1 : 1;     // cycles the launch height
-      else if (c === 'Space') pDive = true;
       else if (c === 'KeyE') pAbil = true;
       else if (c === 'KeyR') pRef = true;
       else if (c === 'Enter' || c === 'NumpadEnter') pGo = true;
     }
   }
+  // ---- tilt steering: lean the phone like a steering wheel, tip its top towards you to climb ----
+  // Works from which way is up in the phone's own frame, so it is steady in any screen rotation.
+  var TILT_X = 0.42, TILT_Y = 0.32, TILT_DEAD = 0.05;        // radians for full steering, and ignored near the middle
+  var tilt = { want: false, live: 0, x: 0, y: 0, roll: 0, tip: 0, base: null, asked: false };
+  function tiltPossible() { return !window.claude && 'DeviceOrientationEvent' in window && (navigator.maxTouchPoints || 0) > 0; }
+  function onTilt(e) {
+    if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
+    var b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
+    var a = (screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : window.orientation || 0) * Math.PI / 180;
+    var ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g), c = Math.cos(a), s = Math.sin(a);
+    var right = ux * c - uy * s, up = ux * s + uy * c;
+    tilt.roll = Math.atan2(-right, Math.sqrt(up * up + uz * uz)); tilt.tip = Math.atan2(uz, up); tilt.live = performance.now();
+    if (tilt.base === null) tilt.base = tilt.tip;
+    tilt.x = ease1(tilt.roll, TILT_X); tilt.y = ease1(wrap(tilt.base - tilt.tip), TILT_Y);
+  }
+  function ease1(v, full) { var n = Math.abs(v); return n < TILT_DEAD ? 0 : clamp((n - TILT_DEAD) / (full - TILT_DEAD), 0, 1) * (v < 0 ? -1 : 1); }
+  function setTilt(on) {                                     // call from a click: iPhones ask for permission
+    tilt.want = !!on && tiltPossible();
+    window.removeEventListener('deviceorientation', onTilt); tilt.live = 0; tilt.x = tilt.y = 0;
+    if (tilt.want) window.addEventListener('deviceorientation', onTilt);
+  }
+  function askTilt() {
+    var D = window.DeviceOrientationEvent;
+    if (!tilt.want || tilt.asked || !D || typeof D.requestPermission !== 'function') return;
+    tilt.asked = true;
+    try { D.requestPermission().catch(function () { tilt.asked = false; }); } catch (e) { tilt.asked = false; }
+  }
+  function tilting() { return tilt.want && performance.now() - tilt.live < 600; }
+
   function axis(a, b, c, d) { return (keys[a] || keys[b] ? 1 : 0) - (keys[c] || keys[d] ? 1 : 0); }
 
   function joyDown(e) {
@@ -229,13 +261,13 @@ window.BS = window.BS || {};
   function setVisible(on) {
     visible = !!on;
     if (root) root.style.display = visible ? 'block' : 'none';
-    keys = {}; joyUp(); mapId = null; pDive = pAbil = pGo = false;
+    keys = {}; joyUp(); boostId = null; mapId = null; pAbil = pGo = false;
     if (!visible && BS.Birds) BS.Birds.viewFlock = -1;
     if (visible) snapNext = true;
   }
   function reset() {
     pickX = 0; pickY = -0.4; phaseWas = ''; phaseT = 0; ghostOn = false; seen = null; cur = null; camMode = '';
-    terrT = 0; mapT = 0; pDive = pAbil = pGo = false; joyUp();
+    terrT = 0; mapT = 0; pAbil = pGo = false; joyUp();
   }
   function cameraSnap() { snapNext = true; }
 
@@ -243,11 +275,12 @@ window.BS = window.BS || {};
   function get() {
     var kx = axis('ArrowRight', 'KeyD', 'ArrowLeft', 'KeyA'), ky = axis('ArrowDown', 'KeyS', 'ArrowUp', 'KeyW');
     var inv = BS.Input && BS.Input.invert;
-    out.x = kx || joyX;
-    out.y = clamp((ky || joyY) * (inv ? -1 : 1), -1, 1);
-    out.dive = pDive; out.ability = pAbil; out.go = pGo; out.reform = pRef;
+    var tl = joyId === null && tilting();                    // a thumb on the stick wins
+    out.x = kx || (tl ? tilt.x : joyX);
+    out.y = clamp((ky || (tl ? tilt.y : joyY)) * (inv ? -1 : 1), -1, 1);
+    out.boost = boostId !== null || !!keys.Space; out.ability = pAbil; out.go = pGo; out.reform = pRef;
     out.pickX = pickX; out.pickY = pickY; out.pickH = pickH;
-    pDive = pAbil = pGo = pRef = false;
+    pAbil = pGo = pRef = false;
     return out;
   }
 
@@ -255,7 +288,7 @@ window.BS = window.BS || {};
   function follow(p) {                                       // note phase changes as soon as the camera or HUD sees them
     cur = p || null;
     var ph = cur ? cur.phase : '';
-    if (ph !== phaseWas) { phaseWas = ph; phaseT = 0; }
+    if (ph !== phaseWas) { if (ph === 'fly' && phaseWas !== 'dive') tilt.base = null; phaseWas = ph; phaseT = 0; }
   }
 
   // =====================================================================================
@@ -330,7 +363,7 @@ window.BS = window.BS || {};
 
   // Where a diving flock should point to meet the plane.
   function leadPoint(p, s) {
-    var sp = dial('diveSpeed', 58), cp = Math.cos(s.pitch || 0);
+    var sp = p.phase === 'dive' || p.boost > 0.3 ? dial('diveSpeed', 66) : dial('speed', 40), cp = Math.cos(s.pitch || 0);
     var vx = Math.sin(s.yaw) * cp * s.speed, vy = Math.sin(s.pitch || 0) * s.speed, vz = -Math.cos(s.yaw) * cp * s.speed;
     var rx = s.x - p.x, ry = s.y - p.y, rz = s.z - p.z;
     var a = vx * vx + vy * vy + vz * vz - sp * sp, b = rx * vx + ry * vy + rz * vz, c = rx * rx + ry * ry + rz * rz;
@@ -399,10 +432,11 @@ window.BS = window.BS || {};
         dx = lead.x - p.x; dy = lead.y - p.y; dz = lead.z - p.z;
         t = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
         lined = lead.ok && (dx * p.dx + dy * p.dy + dz * p.dz) / t > Math.cos(LINED_UP);
-        reach = dial('diveTime', 2.3) * 0.92;
-        now = lined && lead.t < reach && !o.cover && p.tired <= 0;
+        reach = dial('boostTime', 2.4) * p.boost * 0.92;
+        now = lined && lead.t < reach && !o.cover && p.boost > 0.3;
       }
     }
+    if (flying) text(el.hint, tilting() ? 'TILT' : 'STEER');
     if (flying) buttons(p, dist, now, reach);
     markers(p, sp, o.cover, flying, now, onMap, dist);
     chip(p, o, now, lined, onMap, portrait);
@@ -413,8 +447,10 @@ window.BS = window.BS || {};
     var diving = p.phase === 'dive', q = Math.round(p.fury * 50);
     var gone = p.phase === 'fly' && !!p.why;                 // the plane has gone past
     cls(el.ref, 'now', gone);
-    cls(el.dive, 'now', now && !diving && !gone); cls(el.dive, 'off', diving || gone || p.tired > 0);
-    text(el.diveSub, gone ? 'it got past' : diving ? 'committed' : p.tired > 0 ? 'tired' : now ? 'NOW!' : lead.t < reach ? 'line up' : 'too far');
+    cls(el.dive, 'now', now && !diving && !gone); cls(el.dive, 'off', !diving && p.boost < dial('boostMin', 0.15));
+    var bq = Math.round(p.boost * 50);
+    if (el.meter._q !== bq) { el.meter._q = bq; el.meter.setAttribute('stroke-dasharray', (bq / 50 * 326.7).toFixed(1) + ' 327'); }
+    text(el.diveSub, diving ? 'less turning' : now && !gone ? 'NOW!' : p.boost < dial('boostMin', 0.15) ? 'recharging' : 'hold');
     text(el.abName, A.name);
     text(el.abSub, p.abilityT > 0 ? A.on : ready ? (far ? 'get closer' : 'tap to use') : A.idle);
     cls(el.abil, 'on', p.abilityT > 0); cls(el.abil, 'ready', ready && !far && p.abilityT <= 0);
@@ -467,9 +503,8 @@ window.BS = window.BS || {};
       else a = p.block ? 'The plane is taking off. Pick your spot' : 'Drag the map to pick your ambush';
     } else if (p.phase === 'fly' && p.why) a = (p.why === 'near' ? 'So close!' : 'Missed!') + ' Re-form when you are ready';
     else if (o.cover) a = 'The plane is hidden: you lost sight of it';
-    else if (p.phase === 'dive') { a = 'Diving!'; hot = true; }
-    else if (p.tired > 0) a = 'Dived too early. Catch your breath';
-    else if (now) { a = 'Dive now!'; hot = true; }
+    else if (p.phase === 'dive') { a = 'Boosting!'; hot = true; }
+    else if (now) { a = 'Boost now!'; hot = true; }
     else a = lined ? 'Lined up. Hold it...' : 'Put the ring on the diamond';
     if (!b && onMap) { t = Math.round((spot.y - (seen || o.plane).y) / 5) * 5; b = 'Launching ' + (Math.abs(t) < 20 ? 'level with' : Math.abs(t) + ' m ' + (t > 0 ? 'above' : 'below')) + ' the plane'; }
     if (!b) b = (NAMES[p.species] || 'Flock') + ': ' + p.birds + ' of ' + p.birdsMax + ' birds';
@@ -572,5 +607,5 @@ window.BS = window.BS || {};
     c.moveTo(x - 8, y - 3); c.quadraticCurveTo(x - 3, y - 5, x, y + 3); c.quadraticCurveTo(x + 3, y - 5, x + 8, y - 3); c.stroke();
   }
 
-  BS.BirdUI = { init: init, setVisible: setVisible, reset: reset, cameraSnap: cameraSnap, get: get, camera: camera, update: update };
+  BS.BirdUI = { setTilt: setTilt, askTilt: askTilt, tiltPossible: tiltPossible, init: init, setVisible: setVisible, reset: reset, cameraSnap: cameraSnap, get: get, camera: camera, update: update };
 })();

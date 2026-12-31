@@ -6,14 +6,14 @@
 // My presence object (short keys keep it small):
 //   v n c w h  version, nickname, colour, wished-for flock, hidden (tab in the background)
 //   y          "ready for the next round" = number of the flight just finished
-//   I          bird input  { k flight, x, y, d, a, g, px, py }   d/a/g are counters that only go up
+//   I          bird input  { k flight, x, y, b boost held, a, g, r, px, py, ph }   a/g/r are counters that only go up
 //   L          the pilot's lobby claim { r claim number, k flight, p phase, o seating order, f flocks, x next pilot }
 //   S B T E R  the pilot's flight: plane and rules, BS.Birds.snapshot(), flock scores, recent events, result
 // Whoever holds the claim with the highest r is the pilot. All of it is untrusted, so it is checked on arrival.
 window.BS = window.BS || {};
 (function () {
   'use strict';
-  var VERSION = 1, SEATS = 4, FLOCKS = 3, MAX_BYTES = 3900;
+  var VERSION = 2, SEATS = 4, FLOCKS = 3, MAX_BYTES = 3900;
   var LETTERS = 'ACEFHJKMPRTWXY3479', CODE_LEN = 4;            // no O/0, I/1/L, S/5, B/8, Z/2, G/6, U/V, M/N mix-ups
   var PILOT_MS = 48, BIRD_MS = 75, IDLE_MS = 150;              // shortest gap between sends
   var EVENTS = 8;                                             // recent events kept in the presence
@@ -21,7 +21,8 @@ window.BS = window.BS || {};
   var MODES = ['takeoff', 'fly', 'rollout', 'ending', 'done'], COVER = [null, 'cloud', 'bridge'];
   var FLOCK_NAMES = ['Seagulls', 'Galahs', 'Pelicans'];
   var COLOURS = [['Gold', '#F2B134'], ['Coral', '#FF7A66'], ['Sky', '#5BC0F0'], ['Mint', '#63D69A'], ['Violet', '#B79BFF'], ['Pink', '#FF9CCB']];
-  var NO_ROOM = 'Playing together is not available here. Open the game in Claude, signed in to your account, from a private invite to this page. You can still play solo.';
+  var WEB = !window.claude, WEB_LINK = (BS.CFG && BS.CFG.webLink) || '';
+  var NO_ROOM = WEB ? 'This browser cannot connect to other players. Try Safari or Chrome. You can still play solo.' : 'Playing together does not work on this page. You can still play solo.';
 
   function $(id) { return document.getElementById(id); }
   function nowMs() { return performance.now(); }
@@ -43,6 +44,7 @@ window.BS = window.BS || {};
   var nsWait = null;
   function capability() {
     var c = window.claude;
+    if (!c && BS.WebRoom && BS.WebRoom.possible()) return BS.WebRoom.use();
     if (!c || typeof c.use !== 'function') return Promise.resolve(null);
     if (!nsWait) {
       nsWait = Promise.resolve().then(function () { return c.use('room'); }).then(function (ns) {
@@ -115,7 +117,7 @@ window.BS = window.BS || {};
   }
   function readInput(I) {
     if (!I || typeof I !== 'object' || !isInt(I.k, 0, 1e6)) return null;
-    return { k: I.k, x: num(I.x, -1, 1), y: num(I.y, -1, 1), d: num(I.d, 0, 1e6), a: num(I.a, 0, 1e6), g: num(I.g, 0, 1e6), px: num(I.px, -1, 1), py: num(I.py, -1, 1) };
+    return { k: I.k, x: num(I.x, -1, 1), y: num(I.y, -1, 1), b: I.b === 1, a: num(I.a, 0, 1e6), g: num(I.g, 0, 1e6), r: num(I.r, 0, 1e6), ph: num(I.ph, -1, 1), px: num(I.px, -1, 1), py: num(I.py, -1, 1) };
   }
   function readPeer(p) {
     if (!p || p.kind === 'agent' || !isId(p.peer)) return null;
@@ -395,10 +397,10 @@ window.BS = window.BS || {};
     for (var i = 0; i < L.o.length; i++) {
       var m = members[L.o[i]], e = dest[L.f[i]]; if (!m || !e || L.f[i] < 0) continue;
       var I = m.I && m.I.k === L.k && !m.hid ? m.I : null;
-      e.x = I ? I.x : 0; e.y = I ? I.y : 0; if (!I) continue;
+      e.x = I ? I.x : 0; e.y = I ? I.y : 0; if (!I) { e.boost = false; continue; }
       var q = seen[m.id] || (seen[m.id] = { d: 0, a: 0, g: 0, r: 0 });
       e.pickX = I.px; e.pickY = I.py; e.pickH = I.ph;
-      if (I.d > q.d) { q.d = I.d; e.dive = true; }
+      e.boost = !!I.b;
       if (I.a > q.a) { q.a = I.a; e.ability = true; }
       if (I.g > q.g) { q.g = I.g; e.go = true; }
       if (I.r > q.r) { q.r = I.r; e.reform = true; }
@@ -438,9 +440,9 @@ window.BS = window.BS || {};
   // ---- the bird's side -----------------------------------------------------------
   function sendInput(g) {
     if (!inFlight || asPilot || !g) return;
-    var act = g.dive || g.ability || g.go || g.reform;
-    if (g.dive) counts.d++; if (g.ability) counts.a++; if (g.go) counts.g++; if (g.reform) counts.r++;
-    var I = { k: counts.k, x: r2(num(g.x, -1, 1)), y: r2(num(g.y, -1, 1)), d: counts.d, a: counts.a, g: counts.g, r: counts.r, px: r2(num(g.pickX, -1, 1)), py: r2(num(g.pickY, -1, 1)), ph: r2(num(g.pickH, -1, 1)) };
+    var act = g.ability || g.go || g.reform;
+    if (g.ability) counts.a++; if (g.go) counts.g++; if (g.reform) counts.r++;
+    var I = { k: counts.k, x: r2(num(g.x, -1, 1)), y: r2(num(g.y, -1, 1)), b: g.boost ? 1 : 0, a: counts.a, g: counts.g, r: counts.r, px: r2(num(g.pickX, -1, 1)), py: r2(num(g.pickY, -1, 1)), ph: r2(num(g.pickH, -1, 1)) };
     var sig = JSON.stringify(I); if (sig === sentI) return;
     sentI = sig; put({ I: I }); if (act) flush(true);
   }
@@ -451,7 +453,22 @@ window.BS = window.BS || {};
     if (v) { $('result').style.display = 'none'; $(v === 'entry' ? 'coEntry' : v === 'wait' ? 'coWait' : 'coLobby').style.display = ''; }
     if (v === 'lobby') { drawLobby(); } showNotice(); }
   function say(text) { notice = text || ''; showNotice(); }
-  function showNotice() { var on = notice && view && view !== 'wait'; $('coNotice').style.display = on ? '' : 'none'; $('coNotice').textContent = notice; }
+  function showNotice() { var on = notice && view && view !== 'wait'; $('coNotice').style.display = on ? '' : 'none'; $('coNotice').textContent = notice;
+    if (!WEB && WEB_LINK && view === 'entry') {              // friends without Claude can only meet on the web version
+      var a = el('a', '', 'Open the web version'); a.href = WEB_LINK; a.target = '_blank'; a.rel = 'noopener'; a.style.color = 'inherit';
+      $('coNotice').style.display = ''; $('coNotice').appendChild(document.createTextNode(notice ? ' ' : 'To play with friends on any phone: ')); $('coNotice').appendChild(a);
+    } }
+  function shareUrl() { return location.href.split('#')[0] + '#' + code; }
+  function share() {
+    var url = shareUrl(), said = function (t) { return function () { say(t); }; };
+    if (navigator.share) { navigator.share({ title: 'Bird Strike', text: 'Play Bird Strike with me', url: url }).catch(function (e) { if (!e || e.name !== 'AbortError') copy(); }); return; }
+    copy();
+    function copy() { try { navigator.clipboard.writeText(url).then(said('Link copied. Send it to your friends.'), said('Send this link: ' + url)); } catch (e) { say('Send this link: ' + url); } }
+  }
+  function fromLink() {                                       // opened from a shared link: one tap to join
+    var m = WEB && /^#([A-Za-z0-9]{4})$/.exec(location.hash); if (!m || inFlight || link) return;
+    open(); $('coCode').value = m[1].toUpperCase(); say('You are invited to room ' + m[1].toUpperCase() + '. Tap Join.');
+  }
   function open() { $('menu').style.display = 'none'; say(''); show('entry'); capability(); }          // start asking early: a "no" can take a minute
   function close() { show(''); $('menu').style.display = 'flex'; }
   function reset() {
@@ -471,7 +488,7 @@ window.BS = window.BS || {};
     reset(); var g = gen; code = c; step = 'wait'; say('');
     $('coWaitText').textContent = hosting ? 'Opening a room\u2026' : 'Joining room ' + c + '\u2026';
     show('wait');
-    setTimeout(function () { if (g === gen && step === 'wait') $('coWaitText').textContent = 'Still connecting\u2026 This can take a minute. You need to be signed in to Claude and invited to this page.'; }, 7000);
+    setTimeout(function () { if (g === gen && step === 'wait') $('coWaitText').textContent = WEB ? 'Still connecting\u2026' : 'Still connecting\u2026 This can take a minute. You need to be signed in to Claude and invited to this page.'; }, 7000);
     capability().then(function (ns) {
       if (g !== gen) return;
       if (!ns) return quit(NO_ROOM);
@@ -520,7 +537,7 @@ window.BS = window.BS || {};
     for (; i < SEATS; i++) { li = el('li', 'co-free'); li.appendChild(el('span', '', 'Free seat')); li.appendChild(el('b', '', 'computer birds')); ul.appendChild(li); }
     var st = $('coStatus');
     if (connLost) st.textContent = 'Connection lost. Trying again\u2026';
-    else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : 'You are the pilot. Read the code out: you need at least one other player.';
+    else if (lead1) st.textContent = L.x ? 'Handing the plane to ' + nameOf(L.x) + '\u2026' : others ? 'You are the pilot. Start when everyone is in.' : 'You are the pilot. ' + (WEB ? 'Send the link' : 'Read the code out') + ': you need at least one other player.';
     else st.textContent = L.p === LOBBY ? 'Waiting for ' + nameOf(known.id) + ' to start the flight.' : L.p === END ? 'Setting up the next round\u2026' : 'Joining the flight\u2026';
     $('coStart').style.display = lead1 ? '' : 'none'; $('coStart').disabled = !others || !!L.x || !!connLost;
     $('coPlane').style.display = lead1 ? '' : 'none'; $('coPlane').textContent = plane;
@@ -589,6 +606,8 @@ window.BS = window.BS || {};
     $('coHost').addEventListener('click', function () { saveMe(); enter(newCode(), true); });
     $('coJoin').addEventListener('click', submitCode);
     $('coBack').addEventListener('click', close);
+    if (WEB) $('coShare').style.display = ''; $('coShare').addEventListener('click', share);
+    window.addEventListener('hashchange', fromLink); setTimeout(fromLink, 0);
     $('coCancel').addEventListener('click', function () { quit(''); });
     $('coLeave').addEventListener('click', function () { quit(''); close(); });
     $('coStart').addEventListener('click', function () { game.unlock(); startFlight(); });

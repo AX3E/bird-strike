@@ -33,13 +33,12 @@ window.BS = window.BS || {};
 
   // ---- dials for flocks steered by people ----
   var P = {
-    speed: 40, diveSpeed: 65,    // m/s: always slower than the plane
+    speed: 40, diveSpeed: 66,    // cruising and boosting, m/s: always slower than the plane
     turn: 0.95, climb: 0.75,     // rad/s of turn and of nose up or down at full stick, like the plane
     maxPitch: 0.7, ease: 5,      // steepest climb or dive (radians), and how quickly the flock answers the stick
     assist: 0.55, assistSteer: 0.22,   // rad/s of help towards the meeting point: hands off, and while steering
-    home: 0.6, diveSteer: 0.35,  // rad/s in a dive: homing, plus what the stick adds
-    diveTime: 2.3,               // seconds a dive lasts: commit too early and it runs out
-    tired: 1.6, tiredSpeed: 28,  // after a dive that ran out: seconds of recovery, and speed
+    boostTime: 2.4, boostRefill: 5,    // seconds of boost in a full meter, and seconds to refill it
+    boostTurn: 0.35, boostAssist: 0.8, boostMin: 0.15,   // how much turning and help is left while boosting; least charge to start
     reach: 1.25, minReach: 6,   // strike radius: share of CFG.hitRadius, and a floor in metres
     nearDist: 30,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
@@ -1035,22 +1034,22 @@ window.BS = window.BS || {};
       x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: -1, speed: 0,
       birds: f.birds.length, birdsMax: f.birds.length, fury: 0, abilityT: 0, jam: 0,
       queued: false,       // GO pressed, launching as soon as it is allowed
-      tired: 0,            // seconds before it can dive again
+      boost: 1,            // boost meter, 0..1
       why: '',             // how the last pass ended: hit, near, miss, scatter, lost, airport
       block: ''            // why birds are grounded: takeoff, airport, or '' when they may fly
     };
   }
   function newInput() {
-    return { x: 0, y: 0, dive: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
+    return { x: 0, y: 0, boost: false, ability: false, go: false, reform: false, pickX: 0, pickY: 0, pickH: 0 };
   }
-  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, passed: false, diveT: 0, grow: 0, near: false }; }
+  function newPlayer(f) { return { info: newInfo(f), sx: 0, sy: 0, passed: false, spent: false, grow: 0, near: false }; }
 
   function resetPlayer(f) {
     var o = f.pl.info, inp = playerInputs[f.index];
     o.phase = 'pick'; o.timer = 0; o.speed = 0; o.birds = o.birdsMax; o.fury = 0.4;
-    o.abilityT = 0; o.jam = 0; o.queued = false; o.tired = 0; o.why = ''; o.block = '';
-    f.pl.diveT = 0; f.pl.grow = 0; f.pl.near = false;
-    if (inp) { inp.x = 0; inp.y = 0; inp.dive = false; inp.ability = false; inp.go = false; inp.reform = false; }
+    o.abilityT = 0; o.jam = 0; o.queued = false; o.boost = 1; o.why = ''; o.block = '';
+    f.pl.spent = false; f.pl.grow = 0; f.pl.near = false;
+    if (inp) { inp.x = 0; inp.y = 0; inp.boost = false; inp.ability = false; inp.go = false; inp.reform = false; }
     showBirds(f, o.birds);
   }
 
@@ -1124,7 +1123,7 @@ window.BS = window.BS || {};
 
   function down(f, why, wait) {
     var o = f.pl.info;
-    o.phase = 'down'; o.why = why; o.timer = wait; o.queued = false; o.tired = 0;
+    o.phase = 'down'; o.why = why; o.timer = wait; o.queued = false;
     if (o.species !== 2 || why === 'hit') o.abilityT = 0;    // a pelican keeps its heavy hit until it lands or runs out
   }
 
@@ -1147,15 +1146,15 @@ window.BS = window.BS || {};
 
   function updatePlayer(f, dt, t, s, active, pvx, pvy, pvz) {
     var pl = f.pl, o = pl.info, inp = playerInputs[f.index];
-    var ix = unit(inp.x), iy = unit(inp.y), dive = !!inp.dive, abil = !!inp.ability, go = !!inp.go, reform = !!inp.reform;
+    var ix = unit(inp.x), iy = unit(inp.y), boost = !!inp.boost, abil = !!inp.ability, go = !!inp.go, reform = !!inp.reform;
     var fast, turn, relx, rely, relz, dist, d2, r, along, sp = 0, yaw, pit, cp, g, rw, k;
-    inp.dive = false; inp.ability = false; inp.go = false; inp.reform = false;
+    inp.ability = false; inp.go = false; inp.reform = false;
 
     rw = BS.World && BS.World.runway;
     o.block = active ? '' : (rw && s.z < rw.zStart + 1000 ? 'airport' : 'takeoff');
     if (o.abilityT > 0) o.abilityT = Math.max(0, o.abilityT - dt);
     if (o.jam > 0) o.jam = Math.max(0, o.jam - dt);
-    if (o.tired > 0) o.tired = Math.max(0, o.tired - dt);
+    if (f.state !== 'dive' && f.state !== 'approach') o.boost = Math.min(1, o.boost + dt / P.boostRefill);
     if (active) o.fury = Math.min(1, o.fury + P.furyRate * dt);
     if (o.birds < o.birdsMax) {
       pl.grow += dt;
@@ -1179,7 +1178,7 @@ window.BS = window.BS || {};
       o.timer = active ? Math.max(0, P.safeStart - t) : 0;
       if (o.queued && active && o.timer <= 0) {
         o.queued = false; o.phase = 'fly'; o.why = ''; o.timer = 0;
-        pl.near = false; pl.passed = false; pl.diveT = 0;
+        pl.near = false; pl.passed = false;
         pl.sx = 0; pl.sy = 0;
         f.speed = P.speed;
         appear(f);
@@ -1208,29 +1207,24 @@ window.BS = window.BS || {};
           down(f, 'reform', P.waitReform);
         }
         if (abil) useAbility(f, s);
-        if (dive && !reform && f.state === 'approach' && o.tired <= 0) { f.state = 'dive'; o.phase = 'dive'; pl.diveT = P.diveTime; }
+        // hold to boost: much faster, but the flock can hardly turn. The meter refills when let go.
+        if (!boost) pl.spent = false;                        // run dry: let go before the next one
+        if (f.state === 'approach' && boost && !pl.spent && !reform && o.boost >= P.boostMin) { f.state = 'dive'; o.phase = 'dive'; }
+        else if (f.state === 'dive' && (!boost || o.boost <= 0)) { pl.spent = boost; f.state = 'approach'; o.phase = 'fly'; }
         fast = o.species === 0 && o.abilityT > 0;
         turn = fast ? P.frenzyTurn : 1;
-        if (f.state === 'dive') {
-          pl.diveT -= dt;
-          o.timer = Math.max(0, pl.diveT);
-          if (pl.diveT <= 0) {                               // ran out before it got there
-            f.state = 'approach'; o.phase = 'fly'; o.tired = P.tired; o.timer = 0;
-          }
-        }
-        if (f.state === 'dive') {
-          sp = P.diveSpeed * (fast ? P.frenzySpeed : 1);
-          turnBy(f, pl.sx * P.diveSteer * turn * dt, pl.sy * P.diveSteer * turn * dt);
-          if (!s.decoy) chase(f, s, pvx, pvy, pvz, f.speed, P.home * turn * dt);
-        } else if (f.state === 'approach') {
-          sp = (o.tired > 0 ? P.tiredSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
+        if (f.state === 'approach' || f.state === 'dive') {
+          k = f.state === 'dive';
+          o.boost = clamp(o.boost + (k ? -dt / P.boostTime : dt / P.boostRefill), 0, 1);
+          sp = (k ? P.diveSpeed : P.speed) * (fast ? P.frenzySpeed : 1);
+          if (k) turn *= P.boostTurn;
           yaw = Math.atan2(f.dx, -f.dz) + pl.sx * P.turn * turn * dt;
           pit = Math.asin(clamp(f.dy, -1, 1));
           pit = clamp(pit + pl.sy * P.climb * turn * dt, -P.maxPitch, P.maxPitch);
           cp = Math.cos(pit);
           f.dx = Math.sin(yaw) * cp; f.dy = Math.sin(pit); f.dz = -Math.cos(yaw) * cp;
           // help towards the meeting point: strong with the thumb off, light while steering
-          if (!s.decoy && !pl.passed) chase(f, s, pvx, pvy, pvz, P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * dt);
+          if (!s.decoy && !pl.passed) chase(f, s, pvx, pvy, pvz, k ? f.speed : P.diveSpeed, (ix || iy ? P.assistSteer : P.assist) * (k ? P.boostAssist : 1) * dt);
         }
         if (sp) f.speed += (sp - f.speed) * Math.min(1, 4 * dt);
       }
@@ -1277,7 +1271,6 @@ window.BS = window.BS || {};
       if (along > 0 && pl.passed) { pl.passed = false; pl.near = false; o.why = ''; }     // the plane came round again
       if (along < -P.past && !pl.passed) {                   // gone past: fly on until the player re-forms
         pl.passed = true;
-        if (f.state === 'dive') { f.state = 'approach'; o.phase = 'fly'; o.timer = 0; }
         if (pl.near) {
           o.fury = Math.min(1, o.fury + P.furyNear);
           if (events.length < 16) events.push({ type: 'near', flock: f.index });
@@ -1328,7 +1321,7 @@ window.BS = window.BS || {};
   // =====================================================================================
   // Co-op: the pilot's device sends snapshot(), the others draw it with applySnapshot().
   // One row per flock: [state, x, y, z, yaw, pitch, speed, birds] and, for a flock steered by
-  // a person, also [phase, timer, fury, ability, jam, tired, why, block, queued].
+  // a person, also [phase, timer, fury, ability, jam, boost, why, block, queued].
   // =====================================================================================
   var STATES = ['waiting', 'approach', 'dive', 'hit', 'missed', 'scattered', 'leaving'];
   var PHASES = ['pick', 'fly', 'dive', 'down'];
@@ -1350,7 +1343,7 @@ window.BS = window.BS || {};
         r2(Math.asin(clamp(f.dy, -1, 1))), Math.round(f.speed), f.bodies.count];
       if (f.pl) {
         o = f.pl.info;
-        row.push(PHASES.indexOf(o.phase), r1(o.timer), r2(o.fury), r1(o.abilityT), r1(o.jam), r1(o.tired),
+        row.push(PHASES.indexOf(o.phase), r1(o.timer), r2(o.fury), r1(o.abilityT), r1(o.jam), r2(o.boost),
           Math.max(0, WHYS.indexOf(o.why)), BLOCKS.indexOf(o.block), o.queued ? 1 : 0);
       }
       out.push(row);
@@ -1393,7 +1386,7 @@ window.BS = window.BS || {};
       o = w.info;
       if (o) {                                               // keep the player's timers running between snapshots
         if (o.phase === 'down' || o.phase === 'dive') o.timer = Math.max(0, o.timer - dt);
-        o.jam = Math.max(0, o.jam - dt); o.abilityT = Math.max(0, o.abilityT - dt); o.tired = Math.max(0, o.tired - dt);
+        o.jam = Math.max(0, o.jam - dt); o.abilityT = Math.max(0, o.abilityT - dt);
         jam = Math.max(jam, o.jam);
       }
       if (f.group.visible) {
@@ -1441,7 +1434,7 @@ window.BS = window.BS || {};
     players[f.index] = o;
     o.phase = PHASES[num(row[8], 0, 3)] || 'pick';
     o.timer = num(row[9], 0, 30); o.fury = num(row[10], 0, 1); o.abilityT = num(row[11], 0, 30);
-    o.jam = num(row[12], 0, 10); o.tired = num(row[13], 0, 10);
+    o.jam = num(row[12], 0, 10); o.boost = num(row[13], 0, 1);
     o.why = WHYS[num(row[14], 0, WHYS.length - 1)] || ''; o.block = BLOCKS[num(row[15], 0, 2)] || '';
     o.queued = row[16] === 1;
     o.birds = w.birds;

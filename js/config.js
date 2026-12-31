@@ -1,6 +1,7 @@
 // Bird Strike concept: shared namespace and every tuning dial in one place.
 window.BS = window.BS || {};
 BS.CFG = {
+  webLink: '',   // set to the web address once it is live
   // flight
   gravity: 9.81, thrust: 9, dragK: 0.00112, flapDragMul: 1.6,
   cruise: 75, stallSpeed: 34, stallSpeedFlaps: 28,

@@ -103,14 +103,14 @@
   }
 
   // ---- menus ---------------------------------------------------------------
-  var canBird = true, howRole = 'pilot', calm = false;
+  var tiltOn = true, canBird = true, howRole = 'pilot', calm = false;
   var FLOCK_INFO = [['Frenzy', 'A burst of speed to run it down'], ['Screech', 'Jams the plane\u2019s shield'], ['Heavy hit', 'One strike that does extra damage']];
   var PAINT = [['#F7F7F2', '#E23A2E'], ['#1C2C5E', '#F2B632'], ['#0F8F8C', '#FF8A2A']];
   var HOW = {
     pilot: [['Steer', 'Right thumb. Pull down to climb.'], ['Thrust', 'Left levers. Push up to take off.'], ['Barrel roll', 'Hold the stick right over. Birds cannot hit you mid-roll.'],
       ['Rings', 'Each one gives a random ability you can use once.'], ['Hide', 'Clouds, the bridge and skimming the sea all hide you.'],
       ['Fly low', 'You go faster and birds miss more.'], ['Land', 'Ease the thrust back for the runway.'], ['Keyboard', 'Arrows steer, R and F thrust, Space ability.']],
-    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb turns your flock.'], ['Dive', 'Commit to the attack.'],
+    birds: [['Ambush', 'Pick your spot and height on the map, then GO.'], ['Steer', 'Right thumb turns your flock. On the web version you can tilt your phone instead.'], ['Boost', 'Hold it to fly much faster, but you can hardly turn. It recharges when you let go.'],
       ['Ability', 'Fury fills as you attack, then powers your flock\u2019s ability.'], ['Re-form', 'Missed? Tap RE-FORM to start a new ambush.']]
   };
   function save(key, v) { safe(function () { localStorage.setItem('birdstrike-' + key, v); }); }
@@ -138,6 +138,13 @@
       tile('liveries', '<span class="paint" style="background:linear-gradient(' + c[0] + ' 55%,' + c[1] + ' 55%)"></span>' + n.replace('&', 'and'), function () { livery = i; showLivery(); save('livery', i); });
     }); else $('paintRow').style.display = 'none';
     $('btnMute').addEventListener('click', function () { muted = !muted; save('sound', muted ? 'off' : 'on'); safe(function () { BS.Audio.setMuted(muted); }); paintMenu(); });
+    if (canBird && BS.BirdUI.tiltPossible()) {
+      safe(function () { tiltOn = localStorage.getItem('birdstrike-tilt') !== 'off'; });
+      $('btnTilt').style.display = ''; BS.BirdUI.setTilt(tiltOn);
+      $('btnTilt').addEventListener('click', function () { tiltOn = !tiltOn; save('tilt', tiltOn ? 'on' : 'off'); BS.BirdUI.setTilt(tiltOn); BS.BirdUI.askTilt(); paintMenu(); });
+      // iPhones only give out tilt after a tap that asks for it
+      ['btnFly', 'btnAgain', 'coHost', 'coJoin', 'coStart'].forEach(function (id) { $(id).addEventListener('click', function () { if (id.indexOf('co') === 0 || linkedResult || role === 'birds') BS.BirdUI.askTilt(); }, true); });
+    }
     $('stickPull').addEventListener('click', function () { BS.Input.invert = false; save('stick', 'pull'); paintMenu(); });
     $('stickPush').addEventListener('click', function () { BS.Input.invert = true; save('stick', 'push'); paintMenu(); });
     $('btnSettings').addEventListener('click', function () { $('menu').style.display = 'none'; $('settings').style.display = 'flex'; showHow(false); $('setClose').focus({ preventScroll: true }); });
@@ -173,6 +180,7 @@
       }).join('') + '</div>';
     $('btnFly').textContent = birds ? 'Hunt' : 'Fly';
     $('btnMute').setAttribute('aria-checked', muted ? 'false' : 'true');
+    $('btnTilt').setAttribute('aria-checked', tiltOn ? 'true' : 'false');
     press1($('stickPull'), !BS.Input.invert); press1($('stickPush'), BS.Input.invert);
   }
   function toMenu() { $('result').style.display = 'none'; mode = 'menu'; resetFlight(); layout(); $('menu').style.display = 'flex'; }
