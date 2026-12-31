@@ -38,16 +38,16 @@ window.BS = window.BS || {};
     // the plane (about 75), but a boost runs it down. turn = how tightly a bank turns.
     // maxBank = the steepest lean (radians), at full stick: they never roll over.
     flyers: [
-      { speed: 66, dive: 112, rollRate: 1.75, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1.05, turn: 3.4 },      // magpie: quick and nimble
-      { speed: 64, dive: 108, rollRate: 1.55, pitchRate: 0.85, maxPitch: 0.9, maxBank: 1, turn: 3 },      // galah: the all-rounder
-      { speed: 60, dive: 104, rollRate: 1.2, pitchRate: 0.7, maxPitch: 0.8, maxBank: 0.9, turn: 2.6 }         // pelican: big, slow and steady
+      { speed: 66, dive: 112, rollRate: 2.4, pitchRate: 1.3, maxPitch: 1, maxBank: 1.15, turn: 4.6 },      // magpie: quick and nimble
+      { speed: 64, dive: 108, rollRate: 2.1, pitchRate: 1.15, maxPitch: 1, maxBank: 1.1, turn: 4 },      // galah: the all-rounder
+      { speed: 60, dive: 104, rollRate: 1.65, pitchRate: 0.95, maxPitch: 0.9, maxBank: 1, turn: 3.4 }         // pelican: big, slow and steady
     ],
-    stick: 7,                    // how quickly the flock takes up the stick
+    stick: 8,                    // how quickly the flock takes up the stick
     climbCost: 0.2,              // share of speed lost in a vertical climb, and gained in a dive
     clear: 7,                    // lowest height over the ground, metres
     slowFrom: 230, slowTo: 70, slowBy: 0.22,   // closing in from ahead: starts to ease off at the first distance, fully by the second, by this share
-    boostTime: 3.5, boostRefill: 3.5,    // seconds of boost in a full meter, and seconds to refill it
-    boostTurn: 0.75, boostMin: 0.15,   // how much turning is left while boosting; least charge to start
+    boostTime: 6, boostRefill: 3.5,    // seconds of boost in a full meter, and seconds to refill it
+    boostTurn: 0.85, boostMin: 0.15,   // how much turning is left while boosting; least charge to start
     reach: 1.45, minReach: 7,   // strike radius: share of CFG.hitRadius, and a floor in metres
     nearDist: 30,                // passing this close without a strike is a near miss
     past: 25,                    // metres behind the plane = missed
