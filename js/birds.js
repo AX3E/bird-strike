@@ -1,0 +1,1001 @@
+// Bird Strike concept: computer-controlled bird flocks (BS.Birds) and feather bursts (BS.FX).
+// Plain script, three.js r128 global THREE. See SPEC.md "Module: js/birds.js".
+// Looks: three species (magpie, galah, pelican) built from code as low-poly vertex-coloured
+// meshes. Each flock draws as 3 InstancedMesh (bodies, inner wings, outer wings) + 1 marker sprite.
+window.BS = window.BS || {};
+(function () {
+  'use strict';
+
+  // ---- local dials (not in BS.CFG) ----
+  var SIDE_RANGE = 160;        // sideways spawn offset, +- metres
+  var HEIGHT_RANGE = 40;       // spawn height relative to the plane, +- metres
+  var MIN_CLEAR = 25;          // never spawn lower than this above the ground
+  var FLY_CLEAR = 10;          // approach keeps at least this far above the ground
+  var STAGGER = 2.5;           // seconds between first spawns
+  var APPROACH_TURN = 0.95;     // rad/s steering while approaching
+  var DIVE_TURN = 0.32;         // rad/s steering once committed to the dive
+  var PEEL_TURN = 1.6;         // rad/s when peeling away after a miss
+  var MISS_BEHIND = 60;        // metres behind the plane = missed
+  var LOST_RANGE = 1500;       // further than this from the plane = give up and respawn
+  var SCATTER_TIME = 3;        // seconds a honked flock stays scattered
+  var LEAVE_TIME = 4;          // seconds to fly off when the game goes inactive
+  var MAX_LEAD = 8;            // cap on intercept look-ahead, seconds
+  var HALO_RADIUS = 12;        // marker ring radius (metres) when close
+  var HALO_GROW_DIST = 220;    // ring grows with distance beyond this so it reads far away
+  var HALO_MAX_SCALE = 3;
+  var SELF_LIT = 0x5c5c5c;     // how much of its own colour a bird keeps in shade (grey level)
+  var HALO_CALM = 0xfff6dc;    // cream ring while a flock approaches (course rings are yellow)
+  var HALO_DIVE = 0xff3b30;    // pulsing red once it commits to the dive
+  var FEATHERS = 36;           // feathers per burst
+  var BURSTS = 4;              // overlapping bursts supported
+  var FEATHER_LIFE = 1.5;      // seconds
+  var PUFF_LIFE = 0.5;         // seconds, white impact puff
+
+  // Species: one per flock index. Sizes are in model units before `scale`
+  // (wing half-span is about 1.5 units, so scale 1 = about 3 m wingspan).
+  var SPECIES = [
+    { name: 'magpie', scale: 1.0, rowX: 2.7, rowZ: 2.4,
+      rateMin: 8.5, rateMax: 11.5, glide: 0.72, amp: 0.80,
+      feathers: [0x16181f, 0x16181f, 0xffffff, 0xffffff, 0x3a3f4d] },
+    { name: 'galah', scale: 0.95, rowX: 2.6, rowZ: 2.3,
+      rateMin: 10, rateMax: 13, glide: 0.80, amp: 0.85,
+      feathers: [0xf0718f, 0xf7a3b6, 0xaab2bc, 0x7d8792, 0xffd3dc] },
+    { name: 'pelican', scale: 1.32, rowX: 3.3, rowZ: 3.0,
+      rateMin: 4.2, rateMax: 5.4, glide: 0.45, amp: 0.62,
+      feathers: [0xffffff, 0xffffff, 0xf2f2ee, 0x22252c, 0xffa23a] }
+  ];
+  var DEFAULT_FEATHERS = [0xffffff, 0xffffff, 0xf0f0f0, 0xa9adb3];
+
+  function cfg(key, fallback) {
+    var c = BS.CFG;
+    return (c && typeof c[key] === 'number') ? c[key] : fallback;
+  }
+  function groundAt(x, z) {
+    var w = BS.World, h = 0;
+    if (w && typeof w.heightAt === 'function') {
+      h = w.heightAt(x, z);
+      if (!(h > 0)) h = 0;     // sea (negative) and NaN both count as sea level
+    }
+    return h;
+  }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  // Small canvas-generated texture (no external assets). Returns null where there is no DOM.
+  function canvasTexture(w, h, draw) {
+    var cv, ctx, tex;
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    ctx = cv.getContext('2d');
+    if (!ctx) return null;
+    draw(ctx, w, h);
+    tex = new THREE.CanvasTexture(cv);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    return tex;
+  }
+
+  // Scratch objects shared by the per-frame code (no allocation in the hot loops).
+  var _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _m3 = new THREE.Matrix4();
+  var _mb = new THREE.Matrix4();
+  var _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+  var _q1 = new THREE.Quaternion();
+  var _e1 = new THREE.Euler(0, 0, 0, 'YXZ');
+  var _c1 = new THREE.Color();
+
+  // =====================================================================================
+  // BS.FX: pooled feather bursts (tumbling textured quads + a quick white puff)
+  // =====================================================================================
+  var fxScene = null;
+  var fxSlots = [];
+  var fxNext = 0;
+  var featherGeo = null, featherTex = null, puffTex = null;
+
+  function drawFeather(ctx, w, h) {
+    var g;
+    ctx.clearRect(0, 0, w, h);
+    // vane: a leaf shape, pointed at the tip, soft edge
+    ctx.beginPath();
+    ctx.moveTo(w * 0.10, h * 0.50);
+    ctx.bezierCurveTo(w * 0.22, h * 0.02, w * 0.72, h * 0.04, w * 0.97, h * 0.50);
+    ctx.bezierCurveTo(w * 0.72, h * 0.96, w * 0.22, h * 0.98, w * 0.10, h * 0.50);
+    g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, 'rgba(255,255,255,0.80)');
+    g.addColorStop(0.5, 'rgba(255,255,255,1)');
+    g.addColorStop(1, 'rgba(225,225,225,0.85)');
+    ctx.fillStyle = g;
+    ctx.shadowColor = 'rgba(255,255,255,0.6)';
+    ctx.shadowBlur = 3;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    // quill and a few barbs, slightly darker so the tint still shows
+    ctx.strokeStyle = 'rgba(150,150,150,0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(w * 0.01, h * 0.5); ctx.lineTo(w * 0.93, h * 0.5); ctx.stroke();
+    ctx.strokeStyle = 'rgba(170,170,170,0.55)';
+    ctx.lineWidth = 1;
+    for (var i = 0; i < 5; i++) {
+      var x = w * (0.26 + i * 0.13);
+      ctx.beginPath(); ctx.moveTo(x, h * 0.5); ctx.lineTo(x + w * 0.09, h * 0.18); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, h * 0.5); ctx.lineTo(x + w * 0.09, h * 0.82); ctx.stroke();
+    }
+  }
+  function drawPuff(ctx, w, h) {
+    var g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.75)');
+    g.addColorStop(0.7, 'rgba(255,255,255,0.22)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  function fxInit(scene) {
+    var i, j, slot, mat, mesh, pmat, puff;
+    if (fxScene) {
+      for (i = 0; i < fxSlots.length; i++) {
+        fxScene.remove(fxSlots[i].mesh);
+        fxScene.remove(fxSlots[i].puff);
+        fxSlots[i].mat.dispose();
+        fxSlots[i].pmat.dispose();
+      }
+    }
+    fxScene = scene;
+    fxSlots.length = 0;
+    fxNext = 0;
+    if (!featherGeo) {
+      featherGeo = new THREE.PlaneGeometry(1, 0.42);
+      featherTex = canvasTexture(64, 32, drawFeather);
+      puffTex = canvasTexture(64, 64, drawPuff);
+    }
+    for (i = 0; i < BURSTS; i++) {
+      mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, map: featherTex, transparent: true, opacity: 1,
+        alphaTest: 0.04, depthWrite: false, side: THREE.DoubleSide
+      });
+      mesh = new THREE.InstancedMesh(featherGeo, mat, FEATHERS);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      for (j = 0; j < FEATHERS; j++) mesh.setColorAt(j, _c1.setHex(0xffffff));
+      scene.add(mesh);
+      pmat = new THREE.SpriteMaterial({
+        color: 0xffffff, map: puffTex, transparent: true, opacity: 0, depthWrite: false
+      });
+      puff = new THREE.Sprite(pmat);
+      puff.visible = false;
+      puff.renderOrder = 3;
+      scene.add(puff);
+      slot = {
+        mesh: mesh, mat: mat, puff: puff, pmat: pmat,
+        pos: new Float32Array(FEATHERS * 3),
+        vel: new Float32Array(FEATHERS * 3),
+        axis: new Float32Array(FEATHERS * 3),   // tumble axis (unit)
+        ang: new Float32Array(FEATHERS),        // tumble angle
+        spin: new Float32Array(FEATHERS),       // tumble rate, rad/s
+        size: new Float32Array(FEATHERS),       // feather length, metres
+        ph: new Float32Array(FEATHERS),
+        pvx: 0, pvy: 0, pvz: 0,
+        age: 0, live: false
+      };
+      for (j = 0; j < FEATHERS; j++) slot.ph[j] = Math.random() * 6.283;
+      fxSlots.push(slot);
+    }
+  }
+
+  function fxWrite(slot, shrink) {
+    var j, k, p = slot.pos, ax = slot.axis, s, mesh = slot.mesh;
+    for (j = 0; j < FEATHERS; j++) {
+      k = j * 3;
+      _v1.set(ax[k], ax[k + 1], ax[k + 2]);
+      _q1.setFromAxisAngle(_v1, slot.ang[j]);
+      s = slot.size[j] * shrink;
+      _v2.set(s, s, s);
+      _v1.set(p[k], p[k + 1], p[k + 2]);
+      _m1.compose(_v1, _q1, _v2);
+      mesh.setMatrixAt(j, _m1);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // Optional vx,vy,vz: drift velocity the whole burst inherits (m/s).
+  // Optional flock: flock index (0 magpie, 1 galah, 2 pelican) to colour the feathers, or an
+  // array of hex colours. Left out = white and grey.
+  function fxFeathers(x, y, z, vx, vy, vz, flock) {
+    var slot, j, k, u, a, r, sp, p, v, ax, pal, l;
+    if (!fxSlots.length) return;
+    slot = fxSlots[fxNext];
+    fxNext = (fxNext + 1) % fxSlots.length;
+    vx = vx || 0; vy = vy || 0; vz = vz || 0;
+    if (flock && flock.length) pal = flock;
+    else if (typeof flock === 'number' && flock >= 0) pal = SPECIES[Math.floor(flock) % SPECIES.length].feathers;
+    else pal = DEFAULT_FEATHERS;
+    p = slot.pos; v = slot.vel; ax = slot.axis;
+    for (j = 0; j < FEATHERS; j++) {
+      k = j * 3;
+      u = Math.random() * 2 - 1;                 // random direction on a sphere
+      a = Math.random() * 6.2832;
+      r = Math.sqrt(1 - u * u);
+      sp = rnd(7, 22);
+      v[k] = r * Math.cos(a) * sp + vx;
+      v[k + 1] = u * sp + 3 + vy;
+      v[k + 2] = r * Math.sin(a) * sp + vz;
+      p[k] = x + r * Math.cos(a) * 1.5;
+      p[k + 1] = y + u * 1.5;
+      p[k + 2] = z + r * Math.sin(a) * 1.5;
+      u = Math.random() * 2 - 1;                 // tumble axis
+      a = Math.random() * 6.2832;
+      r = Math.sqrt(1 - u * u);
+      ax[k] = r * Math.cos(a); ax[k + 1] = u; ax[k + 2] = r * Math.sin(a);
+      slot.ang[j] = Math.random() * 6.2832;
+      l = Math.random();
+      slot.spin[j] = (l < 0.5 ? -1 : 1) * rnd(4, 13);
+      slot.size[j] = (j % 5 === 0) ? rnd(1.7, 2.3) : rnd(0.8, 1.5);
+      slot.mesh.setColorAt(j, _c1.setHex(pal[Math.floor(Math.random() * pal.length) % pal.length]));
+    }
+    if (slot.mesh.instanceColor) slot.mesh.instanceColor.needsUpdate = true;
+    slot.age = 0;
+    slot.live = true;
+    slot.mat.opacity = 1;
+    slot.mesh.visible = true;
+    fxWrite(slot, 1);
+    slot.pvx = vx; slot.pvy = vy; slot.pvz = vz;
+    slot.puff.position.set(x, y, z);
+    slot.puff.scale.set(6, 6, 1);
+    slot.pmat.opacity = 0.95;
+    slot.puff.visible = true;
+  }
+
+  function fxUpdate(dt) {
+    var i, j, k, slot, p, v, drag, f, pf, ps, n = fxSlots.length;
+    if (!(dt > 0)) return;
+    for (i = 0; i < n; i++) {
+      slot = fxSlots[i];
+      if (!slot.live) continue;
+      slot.age += dt;
+      if (slot.age >= FEATHER_LIFE) {
+        slot.live = false;
+        slot.mesh.visible = false;
+        slot.puff.visible = false;
+        continue;
+      }
+      p = slot.pos; v = slot.vel;
+      drag = Math.exp(-3.2 * dt);                // quick puff, then they hang and drift
+      for (j = 0; j < FEATHERS; j++) {
+        k = j * 3;
+        v[k] *= drag; v[k + 2] *= drag;
+        v[k + 1] = v[k + 1] * drag - 5.5 * dt;   // settles to a gentle fall
+        p[k] += (v[k] + Math.sin(slot.age * 7 + slot.ph[j]) * 2.2) * dt;   // flutter
+        p[k + 1] += v[k + 1] * dt;
+        p[k + 2] += (v[k + 2] + Math.cos(slot.age * 6 + slot.ph[j]) * 2.2) * dt;
+        slot.ang[j] += slot.spin[j] * (0.35 + 0.65 * drag) * dt;
+      }
+      f = slot.age / FEATHER_LIFE;
+      slot.mat.opacity = 1 - f * f;
+      fxWrite(slot, 1 - f * f * f * 0.6);
+      if (slot.puff.visible) {
+        pf = slot.age / PUFF_LIFE;
+        if (pf >= 1) slot.puff.visible = false;
+        else {
+          ps = 6 + 18 * (1 - (1 - pf) * (1 - pf));           // fast out, easing
+          slot.puff.scale.set(ps, ps, 1);
+          slot.pmat.opacity = 0.95 * (1 - pf) * (1 - pf);
+          drag = Math.exp(-3.2 * slot.age);
+          slot.puff.position.x += slot.pvx * drag * dt;
+          slot.puff.position.y += slot.pvy * drag * dt;
+          slot.puff.position.z += slot.pvz * drag * dt;
+        }
+      }
+    }
+  }
+
+  function fxReset() {
+    for (var i = 0; i < fxSlots.length; i++) {
+      fxSlots[i].live = false;
+      fxSlots[i].mesh.visible = false;
+      fxSlots[i].puff.visible = false;
+    }
+  }
+
+  BS.FX = { init: fxInit, feathers: fxFeathers, update: fxUpdate, reset: fxReset };
+
+  // =====================================================================================
+  // BS.Birds: models
+  // =====================================================================================
+  var scene = null;
+  var flocks = [];
+  var hits = [];          // reused return array
+  var hitPool = [];       // one reusable event object per flock
+  var speciesGeo = [];    // per species: {body, inner, outer}
+  var bodyMat = null, wingMat = null, ringTex = null;
+  var WING_IN = 0.62;     // inner wing length (shoulder to wrist), model units
+  var RING_TEX_R = 92 / 128;   // ring radius as a fraction of half the marker texture
+
+  // ---- tiny geometry builder: flat-shaded, vertex-coloured, non-indexed ----
+  function tri(B, a, b, c, hex) {
+    B.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    _c1.setHex(hex);
+    B.c.push(_c1.r, _c1.g, _c1.b, _c1.r, _c1.g, _c1.b, _c1.r, _c1.g, _c1.b);
+  }
+  // Triangle wound to face away from point o. col = hex or function(cx,cy,cz,ny) -> hex.
+  function triOut(B, a, b, c, o, col) {
+    var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var l = Math.sqrt(nx * nx + ny * ny + nz * nz), mx, my, mz, t, hex;
+    if (l < 1e-9) return;
+    mx = (a[0] + b[0] + c[0]) / 3; my = (a[1] + b[1] + c[1]) / 3; mz = (a[2] + b[2] + c[2]) / 3;
+    if (nx * (mx - o[0]) + ny * (my - o[1]) + nz * (mz - o[2]) < 0) { t = b; b = c; c = t; ny = -ny; }
+    hex = (typeof col === 'function') ? col(mx, my, mz, ny / l) : col;
+    tri(B, a, b, c, hex);
+  }
+  // Both faces of a flat triangle (for tails and crests inside a single-sided mesh).
+  function flat2(B, a, b, c, hex) { tri(B, a, b, c, hex); tri(B, a, c, b, hex); }
+  // Skin a row of elliptical rings [z, rx, ry, cy] along Z.
+  function loft(B, rings, sides, col) {
+    var i, k, r0, r1, a0, a1, o, p00, p01, p10, p11;
+    function pt(r, a) { return [r[1] * Math.cos(a), r[3] + r[2] * Math.sin(a), r[0]]; }
+    for (i = 0; i < rings.length - 1; i++) {
+      r0 = rings[i]; r1 = rings[i + 1];
+      o = [0, (r0[3] + r1[3]) / 2, (r0[0] + r1[0]) / 2];
+      for (k = 0; k < sides; k++) {
+        a0 = (k + 0.5) / sides * 6.283185307; a1 = (k + 1.5) / sides * 6.283185307;
+        p00 = pt(r0, a0); p01 = pt(r0, a1); p10 = pt(r1, a0); p11 = pt(r1, a1);
+        triOut(B, p00, p01, p11, o, col);
+        triOut(B, p00, p11, p10, o, col);
+      }
+    }
+  }
+  // Squashed icosphere.
+  function blob(B, detail, cx, cy, cz, rx, ry, rz, col) {
+    var g = new THREE.IcosahedronGeometry(1, detail), ng = g.index ? g.toNonIndexed() : g;
+    var p = ng.attributes.position.array, i, o = [cx, cy, cz];
+    for (i = 0; i < p.length; i += 9) {
+      triOut(B,
+        [cx + p[i] * rx, cy + p[i + 1] * ry, cz + p[i + 2] * rz],
+        [cx + p[i + 3] * rx, cy + p[i + 4] * ry, cz + p[i + 5] * rz],
+        [cx + p[i + 6] * rx, cy + p[i + 7] * ry, cz + p[i + 8] * rz], o, col);
+    }
+    if (ng !== g) ng.dispose();
+    g.dispose();
+  }
+  // Tail fan: three feathers, two rows (base colour and tip colour), lying flat at height y.
+  function tail(B, z0, z1, w0, w1, y, baseHex, tipHex) {
+    var zm = z0 + (z1 - z0) * 0.62, wm = w0 + (w1 - w0) * 0.62, k, a, b;
+    var notch = (z1 - z0) * 0.10;
+    for (k = 0; k < 3; k++) {
+      a = -1 + k * 2 / 3; b = a + 2 / 3;
+      flat2(B, [a * w0, y, z0], [b * w0, y, z0], [b * wm, y, zm], baseHex);
+      flat2(B, [a * w0, y, z0], [b * wm, y, zm], [a * wm, y, zm], baseHex);
+      flat2(B, [a * wm, y, zm], [b * wm, y, zm], [(a + b) / 2 * w1, y - 0.02, z1], tipHex);
+      flat2(B, [a * wm, y, zm], [(a + b) / 2 * w1, y - 0.02, z1], [a * w1, y - 0.02, z1 - notch], tipHex);
+      flat2(B, [b * wm, y, zm], [b * w1, y - 0.02, z1 - notch], [(a + b) / 2 * w1, y - 0.02, z1], tipHex);
+    }
+  }
+  function eye(B, side, x, y, z, r, ringHex, pupilHex) {
+    blob(B, 0, side * x, y, z, r * 0.55, r, r, ringHex);
+    blob(B, 0, side * (x + r * 0.38), y + r * 0.05, z - r * 0.22, r * 0.4, r * 0.55, r * 0.55, pupilHex);
+  }
+  // Flat wing triangle in the y = 0 plane, facing up. Points are [x, z].
+  function wtri(B, a, b, c, hex) {
+    var ny = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+    if (ny < 0) tri(B, [a[0], 0, a[1]], [c[0], 0, c[1]], [b[0], 0, b[1]], hex);
+    else tri(B, [a[0], 0, a[1]], [b[0], 0, b[1]], [c[0], 0, c[1]], hex);
+  }
+  function wquad(B, a, b, c, d, hex) { wtri(B, a, b, c, hex); wtri(B, a, c, d, hex); }
+  function finish(B) {
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(B.p), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(B.c), 3));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  // Right wing, hinge along Z at x = 0, spanning +X. `L` stretches the span (pelican).
+  // Colours: cov (leading inner), sec (trailing inner), ocov (leading outer), prim (fingers), bar.
+  function buildWings(w, L) {
+    var Bi = { p: [], c: [] }, Bo = { p: [], c: [] }, li = WING_IN, m = li / 2;
+    // inner: coverts band in front, two broad secondaries behind with a saw-tooth trailing edge
+    wquad(Bi, [0, -0.42], [m, -0.44], [m, -0.10], [0, -0.10], w.cov);
+    wquad(Bi, [m, -0.44], [li, -0.42], [li, -0.10], [m, -0.10], w.cov);
+    wquad(Bi, [0, -0.10], [m, -0.10], [m, 0.12], [0, 0.12], w.bar);
+    wquad(Bi, [m, -0.10], [li, -0.10], [li, 0.12], [m, 0.12], w.bar);
+    wquad(Bi, [0, 0.12], [m, 0.12], [m, 0.58], [0, 0.50], w.sec);
+    wquad(Bi, [m, 0.12], [li, 0.12], [li, 0.57], [m, 0.50], w.sec);
+    // outer: hand with three separated finger feathers
+    wquad(Bo, [0, -0.42], [0.40 * L, -0.34], [0.40 * L, -0.06], [0, -0.10], w.ocov);
+    wquad(Bo, [0, -0.10], [0.40 * L, -0.06], [0.40 * L, 0.12], [0, 0.12], w.obar);
+    wtri(Bo, [0.40 * L, -0.34], [0.78 * L, -0.10], [0.40 * L, 0.02], w.prim);
+    wquad(Bo, [0, 0.12], [0.40 * L, 0.12], [0.38 * L, 0.52], [0, 0.50], w.prim);
+    wtri(Bo, [0.40 * L, 0.00], [0.75 * L, 0.15], [0.40 * L, 0.25], w.prim);
+    wtri(Bo, [0.40 * L, 0.20], [0.68 * L, 0.37], [0.39 * L, 0.42], w.prim);
+    wtri(Bo, [0.39 * L, 0.36], [0.58 * L, 0.56], [0.38 * L, 0.52], w.prim);
+    return { inner: finish(Bi), outer: finish(Bo) };
+  }
+
+  function buildMagpie() {
+    var B = { p: [], c: [] }, K = 0x16181f, W = 0xffffff, w;
+    loft(B, [[0.88, 0, 0, 0.03], [0.72, 0.12, 0.10, 0.03], [0.42, 0.27, 0.24, 0.0],
+      [0.05, 0.38, 0.35, -0.03], [-0.32, 0.36, 0.33, -0.01], [-0.58, 0.27, 0.26, 0.07],
+      [-0.78, 0.20, 0.20, 0.13]], 8, function (x, y, z, ny) {
+      if (ny > 0.3 && z < -0.30) return W;                 // white nape and mantle
+      if (ny > 0.3 && z > 0.25) return W;                  // white rump
+      if (ny < -0.4 && z > 0.4) return W;                  // white under the tail
+      return ny < -0.5 ? 0x23262f : K;
+    });
+    blob(B, 1, 0, 0.17, -0.80, 0.29, 0.28, 0.31, function (x, y, z) {
+      return (z > -0.74 && y > 0.20) ? W : K;              // white back of the head
+    });
+    loft(B, [[-1.02, 0.105, 0.095, 0.14], [-1.26, 0.062, 0.058, 0.12], [-1.47, 0, 0, 0.10]], 5,
+      function (x, y, z) { return z < -1.30 ? 0x2b2e38 : 0xcdd8e4; });
+    eye(B, 1, 0.20, 0.25, -0.93, 0.085, 0xf5a83b, 0x0c0c0e);
+    eye(B, -1, 0.20, 0.25, -0.93, 0.085, 0xf5a83b, 0x0c0c0e);
+    tail(B, 0.66, 1.34, 0.13, 0.40, 0.04, W, K);
+    w = buildWings({ cov: W, bar: K, sec: K, ocov: K, obar: K, prim: 0x20232c }, 1);
+    return { body: finish(B), inner: w.inner, outer: w.outer, shx: 0.24, shy: 0.13, shz: -0.12 };
+  }
+
+  function buildGalah() {
+    var B = { p: [], c: [] }, P = 0xf0718f, LP = 0xffd0da, G = 0xa3acb6, DG = 0x6b7480, w;
+    loft(B, [[0.86, 0, 0, 0.03], [0.70, 0.13, 0.11, 0.03], [0.42, 0.29, 0.26, 0.0],
+      [0.05, 0.41, 0.38, -0.03], [-0.32, 0.39, 0.36, -0.01], [-0.58, 0.29, 0.28, 0.08],
+      [-0.76, 0.22, 0.22, 0.14]], 8, function (x, y, z, ny) {
+      if (ny > 0.3 && z > 0.42) return 0xd3d8de;           // pale rump
+      if (ny > 0.3 && z > -0.45) return G;                 // grey back
+      return ny < -0.5 ? 0xe9607f : P;                     // rose-pink front and belly
+    });
+    blob(B, 1, 0, 0.18, -0.78, 0.31, 0.30, 0.32, function (x, y, z) {
+      return y > 0.33 ? LP : P;                            // pale crown
+    });
+    blob(B, 0, 0, 0.46, -0.70, 0.15, 0.10, 0.27, LP);     // little crest
+    loft(B, [[-1.02, 0.13, 0.14, 0.15], [-1.17, 0.09, 0.11, 0.09], [-1.25, 0, 0, -0.06]], 5, 0xf1ead6);
+    eye(B, 1, 0.22, 0.25, -0.93, 0.08, 0xffe6ea, 0x2a1414);
+    eye(B, -1, 0.22, 0.25, -0.93, 0.08, 0xffe6ea, 0x2a1414);
+    tail(B, 0.64, 1.26, 0.14, 0.38, 0.04, G, DG);
+    w = buildWings({ cov: 0xb4bcc5, bar: G, sec: 0x8d96a1, ocov: G, obar: 0x8d96a1, prim: DG }, 1);
+    return { body: finish(B), inner: w.inner, outer: w.outer, shx: 0.26, shy: 0.14, shz: -0.12 };
+  }
+
+  function buildPelican() {
+    var B = { p: [], c: [] }, W = 0xfbfbf6, K = 0x22252c, w;
+    loft(B, [[0.98, 0, 0, 0.05], [0.84, 0.14, 0.11, 0.05], [0.50, 0.30, 0.26, 0.0],
+      [0.05, 0.40, 0.37, -0.04], [-0.38, 0.37, 0.34, 0.0], [-0.66, 0.22, 0.22, 0.12],
+      [-0.96, 0.16, 0.16, 0.24]], 8, function (x, y, z, ny) {
+      if (ny > 0.3 && z > 0.45) return K;                  // black rump
+      return ny < -0.5 ? 0xe9eae4 : W;
+    });
+    blob(B, 1, 0, 0.28, -1.04, 0.21, 0.20, 0.25, W);
+    // the bill: slim orange upper mandible over a deep golden pouch
+    loft(B, [[-1.18, 0.10, 0.10, 0.27], [-1.46, 0.10, 0.17, 0.17], [-1.84, 0.08, 0.12, 0.14],
+      [-2.10, 0.055, 0.045, 0.16], [-2.20, 0, 0, 0.15]], 6, function (x, y, z, ny) {
+      if (z < -2.08) return 0xd9541f;                      // hooked tip
+      return ny > 0.2 ? 0xff7f2a : 0xffb238;
+    });
+    eye(B, 1, 0.155, 0.35, -1.13, 0.07, 0xffd84a, 0x141414);
+    eye(B, -1, 0.155, 0.35, -1.13, 0.07, 0xffd84a, 0x141414);
+    tail(B, 0.78, 1.22, 0.15, 0.36, 0.06, K, K);
+    w = buildWings({ cov: W, bar: W, sec: K, ocov: W, obar: K, prim: K }, 1.12);
+    return { body: finish(B), inner: w.inner, outer: w.outer, shx: 0.27, shy: 0.15, shz: -0.10 };
+  }
+
+  function drawRing(ctx, w, h) {
+    var cx = w / 2, cy = h / 2, r = cx * RING_TEX_R, i, a0, gap = 0.16, q = Math.PI / 2;
+    function arcs(width, alpha) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = 'rgba(255,255,255,' + alpha + ')';
+      for (i = 0; i < 4; i++) {
+        a0 = -q + i * q;                                   // gaps at top, right, bottom, left
+        ctx.beginPath(); ctx.arc(cx, cy, r, a0 + gap, a0 + q - gap); ctx.stroke();
+      }
+    }
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineCap = 'round';
+    arcs(24, 0.07); arcs(13, 0.13);
+    ctx.lineWidth = 8.5;                                    // dark keyline so it shows over cloud
+    ctx.strokeStyle = 'rgba(20,30,50,0.38)';
+    for (i = 0; i < 4; i++) {
+      a0 = -q + i * q;
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0 + gap, a0 + q - gap); ctx.stroke();
+    }
+    arcs(4.5, 1);
+    // small chevron above the ring, pointing down at the flock
+    ctx.lineJoin = 'round';
+    for (i = 0; i < 2; i++) {
+      ctx.lineWidth = i ? 6 : 10;
+      ctx.strokeStyle = i ? 'rgba(255,255,255,1)' : 'rgba(20,30,50,0.38)';
+      ctx.beginPath();
+      ctx.moveTo(cx - 13, cy - r - 12); ctx.lineTo(cx, cy - r + 4); ctx.lineTo(cx + 13, cy - r - 12);
+      ctx.stroke();
+    }
+  }
+
+  // Make the emissive term glow in the bird's own vertex colour, so shaded sides (the pilot mostly
+  // sees birds head-on and from below) keep their colour instead of going muddy.
+  function selfLit(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\n\ttotalEmissiveRadiance = emissive * diffuseColor.rgb;');
+  }
+
+  function buildGeometry() {
+    if (speciesGeo.length) return;
+    speciesGeo.push(buildMagpie(), buildGalah(), buildPelican());
+    bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: SELF_LIT });
+    wingMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: SELF_LIT, side: THREE.DoubleSide });
+    bodyMat.onBeforeCompile = selfLit;
+    wingMat.onBeforeCompile = selfLit;
+    ringTex = canvasTexture(256, 256, drawRing);
+  }
+
+  function instanced(geo, mat, count, group) {
+    var m = new THREE.InstancedMesh(geo, mat, count);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled = false;            // instances roam far from the base geometry's bounds
+    group.add(m);
+    return m;
+  }
+
+  function makeFlock(index, size) {
+    var si = index % SPECIES.length, sp = SPECIES[si], geo = speciesGeo[si];
+    var group = new THREE.Group();
+    group.rotation.order = 'YXZ';
+    group.visible = false;
+    var bodies = instanced(geo.body, bodyMat, size, group);
+    var inner = instanced(geo.inner, wingMat, size * 2, group);
+    var outer = instanced(geo.outer, wingMat, size * 2, group);
+    var haloMat = new THREE.SpriteMaterial({
+      color: HALO_CALM, map: ringTex, transparent: true, opacity: 0.7, depthWrite: false, fog: false
+    });
+    var halo = new THREE.Sprite(haloMat);
+    halo.renderOrder = 2;
+    group.add(halo);
+
+    var birds = [], i, rank, side, meanZ = 0;
+    for (i = 0; i < size; i++) meanZ += Math.ceil(i / 2) * sp.rowZ;
+    meanZ /= Math.max(1, size);
+    for (i = 0; i < size; i++) {
+      rank = Math.ceil(i / 2);                    // V formation, leader at the front
+      side = (i % 2 === 1) ? 1 : -1;
+      birds.push({
+        ox: (i === 0 ? 0 : side * rank * sp.rowX),
+        oy: (i === 0 ? 0 : rnd(-0.9, 0.9)),
+        oz: rank * sp.rowZ - meanZ,
+        phase: Math.random() * 6.283,
+        rate: rnd(sp.rateMin, sp.rateMax),
+        w1: Math.random() * 6.283, w2: Math.random() * 6.283, w3: Math.random() * 6.283,
+        sx: 0, sy: 0, sz: 0, syaw: 0,
+        gr: rnd(1.0, 1.6),                        // how often it takes a glide
+        fa: 1,                                    // flap amount: 1 flapping, 0 gliding
+        roll: 0, tum: 0
+      });
+    }
+    scene.add(group);
+    return {
+      index: index, group: group, birds: birds, halo: halo, haloMat: haloMat,
+      sp: sp, geo: geo, bodies: bodies, inner: inner, outer: outer,
+      state: 'waiting', timer: 0, age: 0,
+      x: 0, y: 0, z: 0,           // flock centre
+      dx: 0, dy: 0, dz: -1,       // unit direction of travel
+      speed: 0, spread: 1,
+      side: 1,                    // which way it peels after a miss
+      hasPrev: false, prx: 0, pry: 0, prz: 0,  // last frame's position relative to the plane
+      bank: 0, stoop: 0, pyaw: 0, hasYaw: false   // looks only
+    };
+  }
+
+  function disposeFlocks() {
+    for (var i = 0; i < flocks.length; i++) {
+      if (scene) scene.remove(flocks[i].group);
+      flocks[i].haloMat.dispose();
+      if (flocks[i].bodies.dispose) { flocks[i].bodies.dispose(); flocks[i].inner.dispose(); flocks[i].outer.dispose(); }
+    }
+    flocks.length = 0;
+    hitPool.length = 0;
+    hits.length = 0;
+  }
+
+  function init(sc) {
+    var i, n, size;
+    disposeFlocks();
+    scene = sc;
+    buildGeometry();
+    n = Math.max(0, Math.round(cfg('flockCount', 3)));
+    size = Math.max(1, Math.round(cfg('flockSize', 7)));
+    for (i = 0; i < n; i++) {
+      flocks.push(makeFlock(i, size));
+      hitPool.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, flock: i });
+    }
+    reset();
+  }
+
+  function hide(f, state, timer) {
+    f.state = state;
+    f.timer = timer;
+    f.group.visible = false;
+    f.hasPrev = false;
+  }
+
+  function reset() {
+    var i, safe = cfg('safeStart', 5);
+    for (i = 0; i < flocks.length; i++) hide(flocks[i], 'waiting', safe + i * STAGGER);
+    hits.length = 0;
+    fxReset();
+  }
+
+  // Turn the flock's direction towards unit vector (tx,ty,tz) by at most maxAng radians.
+  function steer(f, tx, ty, tz, maxAng) {
+    var dot = f.dx * tx + f.dy * ty + f.dz * tz, ang, k, nx, ny, nz, l;
+    if (dot > 0.99999) { f.dx = tx; f.dy = ty; f.dz = tz; return; }
+    if (dot < -0.98) { ty += 0.35; dot = -0.98; }           // dead astern: nudge so the blend is defined
+    ang = Math.acos(clamp(dot, -1, 1));
+    if (ang <= maxAng) { nx = tx; ny = ty; nz = tz; }
+    else {
+      k = maxAng / ang;
+      nx = f.dx + (tx - f.dx) * k;
+      ny = f.dy + (ty - f.dy) * k;
+      nz = f.dz + (tz - f.dz) * k;
+    }
+    l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (l < 1e-6) return;
+    f.dx = nx / l; f.dy = ny / l; f.dz = nz / l;
+  }
+
+  function spawn(f, s) {
+    var hx = Math.sin(s.yaw), hz = -Math.cos(s.yaw);         // plane heading, level
+    var rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);          // plane's right, level
+    var ahead = cfg('spawnAhead', 620);
+    var tries, side, px, pz, py, g, bestX = 0, bestZ = 0, bestY = 0, bestOver = Infinity, over, i, b, l;
+    // A few tries so a flock does not start high up on a ridge when there is clear air nearby.
+    for (tries = 0; tries < 5; tries++) {
+      side = rnd(-SIDE_RANGE, SIDE_RANGE);
+      if (tries === 4) side = 0;
+      px = s.x + hx * ahead + rx * side;
+      pz = s.z + hz * ahead + rz * side;
+      g = groundAt(px, pz);
+      py = s.y + rnd(-HEIGHT_RANGE, HEIGHT_RANGE);
+      over = (g + MIN_CLEAR) - (s.y + HEIGHT_RANGE);         // > 0 means forced above the band
+      if (py < g + MIN_CLEAR) py = g + MIN_CLEAR;
+      if (over < bestOver) { bestOver = over; bestX = px; bestZ = pz; bestY = py; }
+      if (over <= 0) break;
+    }
+    f.x = bestX; f.y = bestY; f.z = bestZ;
+    px = s.x - f.x; py = s.y - f.y; pz = s.z - f.z;          // start out facing the plane
+    l = Math.sqrt(px * px + py * py + pz * pz) || 1;
+    f.dx = px / l; f.dy = py / l; f.dz = pz / l;
+    f.speed = cfg('birdSpeed', 38);
+    f.spread = 1;
+    f.age = 0;
+    f.state = 'approach';
+    f.timer = 0;
+    f.hasPrev = false;
+    f.side = Math.random() < 0.5 ? -1 : 1;
+    for (i = 0; i < f.birds.length; i++) {
+      b = f.birds[i];
+      b.roll = 0; b.fa = 1;
+    }
+    f.bank = 0; f.stoop = 0; f.hasYaw = false;
+    f.halo.visible = true;
+    f.group.visible = true;
+  }
+
+  // Steer towards where the plane will be when the flock (at speed v) can reach it.
+  function chase(f, s, pvx, pvy, pvz, v, maxAng) {
+    var rx = s.x - f.x, ry = s.y - f.y, rz = s.z - f.z;
+    var a = pvx * pvx + pvy * pvy + pvz * pvz - v * v;
+    var b = rx * pvx + ry * pvy + rz * pvz;
+    var c = rx * rx + ry * ry + rz * rz;
+    var tt = -1, disc, sq, tx, ty, tz, l;
+    if (Math.abs(a) < 1e-3) {
+      if (b < 0) tt = -c / (2 * b);
+    } else {
+      disc = b * b - a * c;
+      if (disc >= 0) {
+        sq = Math.sqrt(disc);
+        tt = (-b - sq) / a;
+        if (tt < 0) tt = (-b + sq) / a;
+      }
+    }
+    if (!(tt >= 0)) tt = Math.sqrt(c) / (v + Math.sqrt(a + v * v) + 1);   // no solution: rough guess
+    if (tt > MAX_LEAD) tt = MAX_LEAD;
+    tx = rx + pvx * tt; ty = ry + pvy * tt; tz = rz + pvz * tt;
+    l = Math.sqrt(tx * tx + ty * ty + tz * tz);
+    if (l < 1e-4) return;
+    steer(f, tx / l, ty / l, tz / l, maxAng);
+  }
+
+  function startScatter(f, s) {
+    var ax = f.x - s.x, ay = f.y - s.y, az = f.z - s.z, l, i, b, u, a, r;
+    ay += 30;                                                // away from the plane, biased upwards
+    l = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
+    f.dx = ax / l; f.dy = ay / l; f.dz = az / l;
+    f.state = 'scattered';
+    f.timer = SCATTER_TIME;
+    f.speed = cfg('birdSpeed', 38);
+    f.hasPrev = false;
+    f.halo.visible = false;
+    for (i = 0; i < f.birds.length; i++) {
+      b = f.birds[i];
+      u = Math.random() * 2 - 1;
+      a = Math.random() * 6.2832;
+      r = Math.sqrt(1 - u * u);
+      b.sx = r * Math.cos(a); b.sy = u * 0.6; b.sz = r * Math.sin(a);
+      b.syaw = Math.atan2(-b.sx, -b.sz);
+      b.tum = (i % 2 ? 1 : -1) * (1.3 + (i % 3) * 0.45);     // how hard it tumbles
+    }
+  }
+
+  function startMissed(f, relRight) {
+    f.state = 'missed';
+    f.timer = cfg('respawn', 4);
+    f.speed = cfg('birdSpeed', 38);
+    f.hasPrev = false;
+    f.halo.visible = false;
+    if (relRight > 1) f.side = 1; else if (relRight < -1) f.side = -1;
+  }
+
+  function startLeaving(f) {
+    f.state = 'leaving';
+    f.timer = LEAVE_TIME;
+    f.speed = cfg('birdSpeed', 38);
+    f.hasPrev = false;
+    f.halo.visible = false;
+  }
+
+  // m = T(tx,ty,tz) * Ry(ry) * Rz(rz)
+  function setTRyRz(m, tx, ty, tz, ry, rz) {
+    var c = Math.cos(ry), s = Math.sin(ry), cb = Math.cos(rz), sb = Math.sin(rz);
+    m.set(
+      c * cb, -c * sb, s, tx,
+      sb, cb, 0, ty,
+      -s * cb, s * sb, c, tz,
+      0, 0, 0, 1);
+  }
+  // Post-multiply by Rz(PI): turns the right-wing plate into its mirror-image left wing.
+  function flipXY(m) {
+    var e = m.elements;
+    e[0] = -e[0]; e[1] = -e[1]; e[2] = -e[2];
+    e[4] = -e[4]; e[5] = -e[5]; e[6] = -e[6];
+  }
+
+  // Wing flap, formation wobble, banking and group transform (looks only, no game logic).
+  function pose(f, dt, dist) {
+    var birds = f.birds, n = birds.length, sp = f.sp, geo = f.geo, sc = sp.scale;
+    var i, b, hs, pulse, yaw, d, rate = 0, st, ts, sd, gl, sn, amp, k, side, w;
+    var flapIn, flapOut, sweepIn, sweepOut, px, py, pz, wx, rotY, pit, target, lo;
+    var diving = f.state === 'dive';
+    var scattered = f.state === 'scattered';
+    ts = scattered ? (SCATTER_TIME - f.timer) : 0;           // seconds since the horn
+    sd = ts * 16;                                             // metres flung outwards so far
+
+    yaw = Math.atan2(f.dx, -f.dz);
+    if (f.hasYaw) {
+      d = yaw - f.pyaw;
+      if (d > Math.PI) d -= 6.283185307; else if (d < -Math.PI) d += 6.283185307;
+      rate = d / dt;
+    }
+    f.pyaw = yaw; f.hasYaw = true;
+    f.bank += (clamp(rate * 1.3, -0.85, 0.85) - f.bank) * Math.min(1, 5 * dt);   // lean into turns
+    f.stoop += ((diving ? 1 : 0) - f.stoop) * Math.min(1, 3.5 * dt);            // wings tuck in a dive
+    st = f.stoop;
+
+    for (i = 0; i < n; i++) {
+      b = birds[i];
+      // flap in bursts with short glides between (never while diving or scattering)
+      gl = (!diving && !scattered && Math.sin(f.age * b.gr + b.w2) > sp.glide) ? 0 : 1;
+      b.fa += (gl - b.fa) * Math.min(1, 6 * dt);
+      b.phase += b.rate * (diving || scattered ? 1.7 : 1) * (0.2 + 0.8 * b.fa) * dt;
+      sn = Math.sin(b.phase);
+      amp = sp.amp * b.fa * (1 - 0.72 * st) * (scattered ? 1.15 : 1);
+      flapIn = 0.10 + 0.20 * st + sn * amp + (1 - b.fa) * 0.05;
+      flapOut = -0.10 - 0.10 * st + Math.sin(b.phase - 1.1) * amp * 0.85;     // outer wing lags
+      sweepIn = 0.06 + 0.85 * st;
+      sweepOut = 0.10 + 0.75 * st + 0.14 * Math.max(0, Math.cos(b.phase)) * b.fa;  // tips fold on the upstroke
+      if (scattered) { k = Math.exp(-1.2 * ts); sweepIn -= 0.3 * k; sweepOut -= 0.1 * k; }  // flare
+
+      wx = Math.cos(f.age * 1.7 + b.w1);                      // sideways drift rate within the flock
+      px = b.ox * f.spread + Math.sin(f.age * 1.7 + b.w1) * 0.9 + b.sx * sd;
+      py = b.oy * f.spread + Math.sin(f.age * 2.3 + b.w2) * 0.7 - sn * 0.18 * b.fa + b.sy * sd;
+      pz = b.oz * f.spread + Math.sin(f.age * 1.3 + b.w3) * 0.8 + b.sz * sd;
+
+      if (scattered) {
+        k = Math.min(1, ts * 5);
+        rotY = b.syaw * k;
+        b.roll = b.tum * Math.exp(-1.1 * ts) * Math.sin(ts * 7 + b.w1);        // tumble, then recover
+        pit = 0.6 * Math.exp(-1.6 * ts) + b.sy * 0.5;
+      } else {
+        rotY = -wx * 0.14;                                     // nose follows its own drift
+        target = f.bank * (1 + 0.2 * Math.sin(b.w3)) + wx * 0.22;
+        b.roll += (target - b.roll) * Math.min(1, 5 * dt);
+        pit = Math.cos(f.age * 2.3 + b.w2) * 0.09;
+      }
+      _e1.set(pit, rotY, -b.roll);
+      _q1.setFromEuler(_e1);
+      _v1.set(px, py, pz);
+      _v2.set(sc, sc, sc);
+      _mb.compose(_v1, _q1, _v2);
+      f.bodies.setMatrixAt(i, _mb);
+
+      for (w = 0; w < 2; w++) {
+        side = w === 0 ? 1 : -1;
+        lo = (side < 0 && scattered) ? 0.25 * Math.sin(ts * 9 + b.w2) * Math.exp(-ts) : 0;  // uneven flail
+        setTRyRz(_m1, side * geo.shx, geo.shy, geo.shz, -side * sweepIn, side * (flapIn + lo));
+        _m3.multiplyMatrices(_mb, _m1);
+        setTRyRz(_m1, side * WING_IN, 0, 0, -side * sweepOut, side * flapOut);
+        _m2.multiplyMatrices(_m3, _m1);
+        if (side < 0) { flipXY(_m3); flipXY(_m2); }
+        f.inner.setMatrixAt(i * 2 + w, _m3);
+        f.outer.setMatrixAt(i * 2 + w, _m2);
+      }
+    }
+    f.bodies.instanceMatrix.needsUpdate = true;
+    f.inner.instanceMatrix.needsUpdate = true;
+    f.outer.instanceMatrix.needsUpdate = true;
+
+    f.group.position.set(f.x, f.y, f.z);
+    f.group.rotation.y = -yaw;
+    f.group.rotation.x = Math.asin(clamp(f.dy, -1, 1));
+    if (f.halo.visible) {
+      hs = HALO_RADIUS * clamp(dist / HALO_GROW_DIST, 1, HALO_MAX_SCALE);
+      pulse = Math.sin(f.age * (diving ? 14 : 4));
+      if (diving) {
+        hs *= 0.84 + 0.10 * pulse;                            // tightens and throbs red
+        f.haloMat.color.setHex(HALO_DIVE);
+        f.haloMat.opacity = (0.78 + 0.22 * pulse) * clamp((dist - 22) / 40, 0, 1);
+      } else {
+        hs *= 1 + 0.03 * pulse;
+        f.haloMat.color.setHex(HALO_CALM);
+        f.haloMat.opacity = (0.62 + 0.10 * pulse) * clamp((dist - 22) / 40, 0, 1);
+      }
+      hs = hs * 2 / RING_TEX_R;
+      f.halo.scale.set(hs, hs, 1);
+    }
+  }
+
+  function update(dt, t, s, active) {
+    var n = flocks.length, i, f, g, ev;
+    var cp, pfx, pfy, pfz, pvx, pvy, pvz, prx, prz;
+    var relx, rely, relz, dist, along, hitR, ex, ey, ez, el, u, cx, cy, cz, d2;
+    var safe = cfg('safeStart', 5), respawn = cfg('respawn', 4);
+    var diveRange = cfg('diveRange', 170);
+
+    hits.length = 0;
+    if (!s || !(dt > 0)) return hits;
+    if (dt > 0.1) dt = 0.1;
+
+    cp = Math.cos(s.pitch);
+    pfx = Math.sin(s.yaw) * cp; pfy = Math.sin(s.pitch); pfz = -Math.cos(s.yaw) * cp;
+    pvx = pfx * s.speed; pvy = pfy * s.speed; pvz = pfz * s.speed;
+    prx = Math.cos(s.yaw); prz = Math.sin(s.yaw);
+    hitR = cfg('hitRadius', 9);
+
+    for (i = 0; i < n; i++) {
+      f = flocks[i];
+
+      if (f.state === 'waiting') {
+        if (active) {
+          f.timer -= dt;
+          if (f.timer <= 0 && t >= safe) spawn(f, s);
+        }
+        if (f.state === 'waiting') continue;
+      } else if (f.state === 'hit') {
+        f.timer -= dt;
+        if (f.timer <= 0) { f.state = 'waiting'; f.timer = 0; }
+        continue;
+      }
+
+      f.age += dt;
+
+      if (f.state === 'approach' || f.state === 'dive') {
+        if (!active) {
+          startLeaving(f);
+        } else if (f.state === 'approach') {
+          chase(f, s, pvx, pvy, pvz, f.speed, APPROACH_TURN * dt);
+        } else {
+          f.speed += (cfg('diveSpeed', 58) - f.speed) * Math.min(1, 4 * dt);
+          chase(f, s, pvx, pvy, pvz, f.speed, DIVE_TURN * dt);
+        }
+      }
+      if (f.state === 'missed') {
+        steer(f, prx * f.side * 0.86, 0.5, prz * f.side * 0.86, PEEL_TURN * dt);
+      } else if (f.state === 'leaving') {
+        steer(f, f.side * prx * 0.7, 0.7, f.side * prz * 0.7, PEEL_TURN * dt);
+      } else if (f.state === 'scattered') {
+        f.spread += (2.2 - f.spread) * Math.min(1, 2 * dt);
+      }
+
+      f.x += f.dx * f.speed * dt;
+      f.y += f.dy * f.speed * dt;
+      f.z += f.dz * f.speed * dt;
+
+      g = groundAt(f.x, f.z);
+      if (f.state === 'dive') { if (f.y < g + 2) f.y = g + 2; }
+      else if (f.y < g + FLY_CLEAR) f.y += Math.min(g + FLY_CLEAR - f.y, 60 * dt);
+
+      relx = f.x - s.x; rely = f.y - s.y; relz = f.z - s.z;
+      dist = Math.sqrt(relx * relx + rely * rely + relz * relz);
+
+      if (f.state === 'approach' || f.state === 'dive') {
+        // swept test: closest pass of the flock centre to the plane during this frame
+        d2 = dist * dist;
+        if (f.hasPrev) {
+          ex = relx - f.prx; ey = rely - f.pry; ez = relz - f.prz;
+          el = ex * ex + ey * ey + ez * ez;
+          if (el > 1e-9) {
+            u = clamp(-(f.prx * ex + f.pry * ey + f.prz * ez) / el, 0, 1);
+            cx = f.prx + ex * u; cy = f.pry + ey * u; cz = f.prz + ez * u;
+            d2 = cx * cx + cy * cy + cz * cz;
+          }
+        }
+        f.prx = relx; f.pry = rely; f.prz = relz; f.hasPrev = true;
+
+        if (d2 <= hitR * hitR) {
+          ev = hitPool[i];
+          ev.x = f.x; ev.y = f.y; ev.z = f.z;
+          ev.vx = f.dx * f.speed; ev.vy = f.dy * f.speed; ev.vz = f.dz * f.speed;
+          hits.push(ev);
+          fxFeathers(f.x, f.y, f.z, pvx * 0.55, pvy * 0.55, pvz * 0.55, f.index);
+          hide(f, 'hit', respawn);
+          continue;
+        }
+        along = relx * pfx + rely * pfy + relz * pfz;
+        if (along < -MISS_BEHIND) {
+          startMissed(f, relx * prx + relz * prz);
+        } else if (dist > LOST_RANGE) {
+          hide(f, 'waiting', respawn);
+          continue;
+        } else if (f.state === 'approach' && dist < diveRange) {
+          f.state = 'dive';
+        }
+      } else {
+        f.timer -= dt;
+        if (f.timer <= 0) {
+          // missed and scattered flocks come straight back; a flock that left waits for play to resume
+          hide(f, 'waiting', f.state === 'leaving' ? respawn : 0);
+          continue;
+        }
+      }
+
+      pose(f, dt, dist);
+    }
+    return hits;
+  }
+
+  function horn(s) {
+    var i, f, dx, dy, dz, r = cfg('hornRadius', 260), count = 0;
+    if (!s) return 0;
+    for (i = 0; i < flocks.length; i++) {
+      f = flocks[i];
+      if (f.state !== 'approach' && f.state !== 'dive') continue;
+      dx = f.x - s.x; dy = f.y - s.y; dz = f.z - s.z;
+      if (dx * dx + dy * dy + dz * dz <= r * r) {
+        startScatter(f, s);
+        count++;
+      }
+    }
+    return count;
+  }
+
+  function nearest(s) {
+    var i, f, dx, dy, dz, d2, best = Infinity;
+    if (!s) return Infinity;
+    for (i = 0; i < flocks.length; i++) {
+      f = flocks[i];
+      if (f.state !== 'approach' && f.state !== 'dive') continue;
+      dx = f.x - s.x; dy = f.y - s.y; dz = f.z - s.z;
+      d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < best) best = d2;
+    }
+    return best === Infinity ? Infinity : Math.sqrt(best);
+  }
+
+  BS.Birds = {
+    init: init,
+    reset: reset,
+    update: update,
+    horn: horn,
+    nearest: nearest,
+    flocks: flocks        // read-only peek for debugging or a radar: {state,x,y,z,...}
+  };
+})();

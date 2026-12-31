@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Bird Strike</title>
+<meta name="claude:search" content="Bird Strike is a 3D arcade flying game concept played in the browser with thumb controls. The player flies a cartoon twin-engine plane through rings, under a bridge, along a valley and onto a runway while flocks of birds try to knock it down. Bright low-poly look with a chase camera, a score bar and a horn button. Similar to a casual flight sim or stunt plane game.">
+<style>
+:root{--ink:#10233F;--cream:#F6F3EA;--gold:#F2B134;--red:#D0533A;--blue:#2E7FAE}
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd0f0;color:var(--cream);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%}
+#splat{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .4s}
+#splat i{position:absolute;border-radius:47% 53% 60% 40%/55% 45% 55% 45%;background:radial-gradient(circle at 40% 35%,#fff 0 30%,#e9e4d2 55%,#cfc8ae 100%);box-shadow:0 0 0 6px rgba(255,255,255,.35)}
+</style>
+<div id="stage"></div>
+<div id="splat"></div>
+
+<style>
+#hud{position:fixed;left:0;right:0;top:0;display:none;gap:8px;align-items:center;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));pointer-events:none;font-weight:700}
+#hud .pill{background:rgba(16,35,63,.72);border-radius:999px;padding:6px 12px;font-size:15px;white-space:nowrap}
+#hud .pill small{font-weight:600;opacity:.75;font-size:11px;letter-spacing:.06em;margin-right:5px}
+#hud .eng{display:inline-block;width:11px;height:11px;border-radius:50%;background:#58c66b;margin-left:4px;vertical-align:middle}
+#hud .eng.dead{background:var(--red)}
+#prog{flex:1;height:8px;border-radius:8px;background:rgba(16,35,63,.5);overflow:hidden;min-width:40px}
+#prog b{display:block;height:100%;width:0;background:var(--gold)}
+#toast{position:fixed;left:50%;top:max(22%,112px);transform:translateX(-50%);font-size:clamp(22px,5vw,40px);font-weight:900;letter-spacing:.03em;text-shadow:0 3px 0 var(--ink),0 0 18px rgba(16,35,63,.6);pointer-events:none;opacity:0;transition:opacity .25s;text-align:center;white-space:nowrap}
+#warn{position:fixed;left:50%;top:calc(64px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--red);color:#fff;font-weight:800;border-radius:8px;padding:5px 14px;font-size:15px;display:none;pointer-events:none;white-space:nowrap}
+#controls,#instr,#birdui{position:fixed;inset:0;pointer-events:none}
+#cover{position:fixed;left:50%;top:calc(64px + env(safe-area-inset-top));transform:translateX(-50%);background:#2f9e58;color:#fff;font-weight:800;border-radius:8px;padding:5px 14px;font-size:15px;display:none;pointer-events:none;white-space:nowrap}
+.has-instr #hud .inst-dup{display:none}
+.bsi-horn{display:none!important}
+#abil{position:fixed;left:calc(env(safe-area-inset-left,0px) + 124px);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);display:none;pointer-events:none;width:92px}
+.ab{display:block;pointer-events:auto;touch-action:none;width:88px;height:88px;border-radius:50%;margin-top:12px;background:radial-gradient(circle at 35% 30%,#ffd978,#f2b134 55%,#b9770f);color:#3b2200;border:3px solid rgba(255,255,255,.55);box-shadow:0 4px 14px rgba(0,0,0,.4);font-weight:900;line-height:1.05;padding:0}
+.ab b{display:block;font-size:15px;letter-spacing:.04em}.ab i{display:block;font-style:normal;font-size:9px;font-weight:700;opacity:.85;margin-top:3px;padding:0 6px}
+.ab:active{transform:scale(.92)}
+.ab.cool{filter:grayscale(.8);opacity:.6}
+#btnPower.ready{background:radial-gradient(circle at 35% 30%,#b9f3ff,#3fd0f0 55%,#157f9e);color:#052a36;animation:abp 1s ease-in-out infinite}
+@keyframes abp{50%{box-shadow:0 0 22px 6px rgba(95,227,255,.75)}}
+.portrait #abil{left:calc(env(safe-area-inset-left,0px) + 100px)}
+.portrait .ab{width:74px;height:74px}.portrait .ab b{font-size:13px}
+@media (max-height:460px){.ab{width:70px;height:70px;margin-top:8px}.ab b{font-size:12px}}
+/* phones held upright: smaller controls, wrapped score bar, no instrument panel */
+.portrait #hud{flex-wrap:wrap;gap:6px}
+.portrait #hud .pill{font-size:12px;padding:4px 9px}
+.portrait #prog{flex-basis:100%;order:9}
+.portrait .bsi-thr{width:78px!important;height:32%!important;min-height:150px!important}
+.portrait #toast{font-size:clamp(18px,5.4vw,30px);white-space:normal;width:92%}
+.portrait #warn,.portrait #cover{font-size:12px;padding:4px 10px;top:calc(92px + env(safe-area-inset-top))}
+@media (max-height:460px){#warn,#cover{font-size:12px;padding:3px 10px;top:calc(52px + env(safe-area-inset-top))}#toast{top:96px;font-size:22px}#hud .pill{font-size:12px;padding:4px 9px}}
+@media (max-width:560px){#hud .pill{font-size:12px;padding:5px 8px}#hud .hide-s{display:none}}
+</style>
+<div id="hud">
+  <div class="pill"><small>SCORE</small><span id="hScore">0</span></div>
+  <div class="pill"><small>RINGS</small><span id="hRings">0/6</span></div>
+  <div class="pill"><small>HULL</small><span id="hHull"></span></div>
+  <div id="prog"><b></b></div>
+  <div class="pill inst-dup"><small>SPD</small><span id="hSpd">0</span></div>
+  <div class="pill inst-dup"><small>ALT</small><span id="hAlt">0</span></div>
+  <div class="pill hide-s inst-dup"><small>ENG</small><span class="eng" id="hEngL"></span><span class="eng" id="hEngR"></span></div>
+</div>
+<div id="toast"></div>
+<div id="warn"></div>
+<div id="cover">HIDDEN FROM BIRDS</div>
+<div id="instr"></div>
+<div id="controls"></div>
+<div id="birdui"></div>
+<div id="abil">
+  <button id="btnPower" class="ab cool"><b>POWER</b><i>next ring: SHIELD</i></button>
+  <button id="btnRoll" class="ab"><b>ROLL</b><i>barrel roll</i></button>
+</div>
+
+<style>
+.panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(rgba(16,35,63,.35),rgba(16,35,63,.75));padding:calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));box-sizing:border-box}
+.card{background:var(--ink);border-radius:22px;border-top:8px solid var(--gold);padding:22px 26px;max-width:520px;width:100%;max-height:100%;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.4);text-align:center}
+.card h1{margin:0;font-size:clamp(34px,8vw,56px);letter-spacing:.02em;line-height:1}
+.card h1 span{color:var(--gold)}
+.card p{margin:10px 0;line-height:1.4;font-size:16px;opacity:.92}
+.card ul{list-style:none;margin:12px 0;padding:0;text-align:left;font-size:15px;line-height:1.5}
+.card li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid rgba(246,243,234,.14)}
+.card li b{color:var(--gold)}
+.go{background:var(--gold);color:var(--ink);font-weight:900;font-size:22px;border-radius:14px;padding:14px 34px;margin-top:10px;min-width:200px}
+.opt{background:rgba(246,243,234,.12);border-radius:10px;padding:9px 14px;margin:10px 4px 0;font-size:14px;font-weight:700}
+.note{font-size:13px!important;opacity:.7!important}
+#result{display:none}
+#rTitle.bad{color:var(--red)}#rTitle.good{color:#6fd07f}
+</style>
+<div class="panel" id="menu">
+  <div class="card">
+    <h1>BIRD <span>STRIKE</span></h1>
+    <p>Take off, fly the course and land in one piece. Bad flying will end your flight, and so will the birds.</p>
+    <ul id="howPilot">
+      <li><span>Right thumb</span><b>Steer: pull down to climb</b></li>
+      <li><span>Left levers</span><b>Thrust: push up to take off</b></li>
+      <li><span>Clouds</span><b>Hide you from the birds</b></li>
+      <li><span>Under the bridge, or skim the sea</span><b>Turn invisible</b></li>
+      <li><span>ROLL button</span><b>Instant barrel roll: birds miss</b></li>
+      <li><span>Rings</span><b>Charge the POWER button</b></li>
+      <li><span>Fly low</span><b>Faster, and birds miss more</b></li>
+      <li><span>Keyboard</span><b>Arrows steer, R/F thrust, Space roll, E power</b></li>
+    </ul>
+    <ul id="howBirds" style="display:none">
+      <li><span>Ambush map</span><b>Drag to pick your spot, then GO</b></li>
+      <li><span>Right thumb</span><b>Steer your flock</b></li>
+      <li><span>DIVE</span><b>Commit to the attack</b></li>
+      <li><span>Miss?</span><b>You re-form ahead of the plane</b></li>
+      <li><span>Fury</span><b>Fills up for your flock's ability</b></li>
+    </ul>
+    <button class="opt" id="btnRole" style="font-size:16px;padding:11px 18px">Playing as: Pilot</button>
+    <button class="opt" id="btnFlock" style="font-size:16px;padding:11px 18px;display:none">Flock: Seagulls</button>
+    <button class="opt" id="btnPlane" style="font-size:16px;padding:11px 18px">Plane: Voyager</button>
+    <p id="planeStats" class="note" style="opacity:.95!important;margin:8px 0 4px"></p>
+    <button class="go" id="btnFly">FLY</button><br>
+    <button class="opt" id="btnInvert">Stick: pull down to climb</button>
+    <button class="opt" id="btnMute">Sound: on</button>
+    <button class="opt" id="btnLivery">Colours: Classic</button>
+    <p class="note">Concept build: one pilot against computer-controlled birds.</p>
+  </div>
+</div>
+<div class="panel" id="result">
+  <div class="card">
+    <h1 id="rTitle">LANDED</h1>
+    <p id="rWhy"></p>
+    <ul id="rList"></ul>
+    <p id="rBest" class="note"></p>
+    <button class="go" id="btnAgain">FLY AGAIN</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/world.js"></script>
+<script src="js/plane.js"></script>
+<script src="js/birds.js"></script>
+<script src="js/input.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/instruments.js"></script>
+<script src="js/atmos.js"></script>
+<script src="js/cover.js"></script>
+<script src="js/autopilot.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
