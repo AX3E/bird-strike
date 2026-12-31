@@ -81,12 +81,15 @@ window.BS = window.BS || {};
 
     // ---- pitch
     s.pitchVel += (iy * C.pitchRate * a - s.pitchVel) * (1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(iy)) * dt));
-    s.pitch += s.pitchVel * dt;
+    // The stick works in the plane's own frame: pulling back moves the nose towards the top of the
+    // plane. Level, that is a climb; on its side, it is a tight turn; upside down, it is a dive.
+    s.pitch += s.pitchVel * Math.cos(s.roll) * dt;
+    s.yaw += s.pitchVel * Math.sin(s.roll) / Math.max(0.6, Math.cos(s.pitch)) * dt;
     if (iy > -DEADZONE && iy < DEADZONE) s.pitch -= s.pitch * PITCH_TRIM * dt;
     if (!s.rolling) s.pitch -= (1 - Math.cos(s.roll)) * BANK_NOSE_DROP * dt;   // nose drops in a bank
     s.pitch -= s.stall * STALL_NOSE_DROP * dt;                 // nose drops in a stall
-    if (s.pitch > C.maxPitch) { s.pitch = C.maxPitch; if (s.pitchVel > 0) s.pitchVel = 0; }
-    else if (s.pitch < -C.maxPitch) { s.pitch = -C.maxPitch; if (s.pitchVel < 0) s.pitchVel = 0; }
+    if (s.pitch > C.maxPitch) s.pitch = C.maxPitch;
+    else if (s.pitch < -C.maxPitch) s.pitch = -C.maxPitch;
 
     // ---- yaw: coordinated turn from bank, plus the pull of a dead engine
     var turnV = s.speed > MIN_TURN_SPEED ? s.speed : MIN_TURN_SPEED;

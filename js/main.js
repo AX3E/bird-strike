@@ -12,7 +12,7 @@
   var rollT = 0, shieldT = 0, dodges = 0;   // barrel-roll dodge and ring shield
   var boostT = 0, baseThrust = C.thrust, BOOST_TIME = 4;      // ring power-ups: shield, speed boost, air burst
   var RING_POWER = ['shield', 'boost', 'burst'];
-  var SHIELD_TIME = 4, ROLL_CD = 4, rollCd = 0, power = null, wantRoll = false, wantPower = false, closeShaves = 0;
+  var SHIELD_TIME = 5, BURST_RANGE = 180, SPIN_TIME = 0.9, spinT = 0, power = null, wantPower = false, closeShaves = 0;
   var POWER_NAME = { shield: 'SHIELD', boost: 'BOOST', burst: 'AIR BURST' };
   var role = 'pilot', myFlock = 0, birdScore = 0, nearMiss = 0, myStrikes = 0, myBumps = 0;   // 'birds' = play as a flock against the computer pilot
   var FLOCK_NAMES = ['Seagulls', 'Galahs', 'Pelicans'];
@@ -47,7 +47,7 @@
   function toast(text, secs) {
     var el = $('toast'); el.textContent = text; el.style.opacity = 1; toastT = secs || 1.6;
   }
-  function hint(key, text, secs) { if (!hinted[key]) { hinted[key] = 1; toast(text, secs || 2.4); } }
+  function hint(key, text, secs) { if (birdView()) return; if (!hinted[key]) { hinted[key] = 1; toast(text, secs || 2.4); } }
 
   function start() {
     var stage = $('stage');
@@ -64,6 +64,7 @@
     BS.Atmos.init(scene);
     if (BS.Cover) BS.Cover.init(scene);
     if (BS.Obstacles) BS.Obstacles.init(scene);
+    if (BS.PowerFX) BS.PowerFX.init(scene);
     if (BS.World.depRunway) C.start.throttle = 0;              // start parked: the pilot pushes the levers
     if (BS.Instruments) { BS.Instruments.init($('instr')); BS.Instruments.setVisible(false); }
     BS.Input.init($('controls'));
@@ -115,10 +116,10 @@
     $('btnRole').addEventListener('click', function () { role = role === 'birds' ? 'pilot' : 'birds'; safe(function () { localStorage.setItem('birdstrike-role', role); }); showRole(); });
     $('btnFlock').addEventListener('click', function () { myFlock = (myFlock + 1) % 3; safe(function () { localStorage.setItem('birdstrike-flock', myFlock); }); showRole(); });
     showRole();
-    // ability buttons: instant barrel roll, and the stored ring power-up
+    // ability button: the stored one-use ring power-up
     function press(id, fn) { $(id).addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); fn(); }); }
-    press('btnRoll', function () { wantRoll = true; }); press('btnPower', function () { wantPower = true; });
-    window.addEventListener('keydown', function (e) { if (birdView()) return; if (e.code === 'Space') wantRoll = true; else if (e.code === 'KeyE') wantPower = true; });
+    press('btnPower', function () { wantPower = true; });
+    window.addEventListener('keydown', function (e) { if (birdView()) return; if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat) wantPower = true; });
     $('btnMute').addEventListener('click', function () {
       muted = !muted; safe(function () { BS.Audio.setMuted(muted); });
       this.textContent = muted ? 'Sound: off' : 'Sound: on';
@@ -167,7 +168,7 @@
     }
     C.dragK = baseDrag; C.hitRadius = baseHit; C.thrust = baseThrust; boostT = 0; lowF = 0; highF = 0;
     rollT = 0; shieldT = 0; dodges = 0; skimT = 0; landedOn = 'runway'; hardLanding = false;
-    closeShaves = 0; rollCd = 0; power = null; wantRoll = false; wantPower = false; $('abil').style.display = 'none';
+    closeShaves = 0; spinT = 0; power = null; wantPower = false; if (BS.PowerFX) BS.PowerFX.reset(); $('abil').style.display = 'none';
     birdScore = 0; nearMiss = 0; myStrikes = 0; myBumps = 0;
     if (link && BS.Birds.setPlayers) BS.Birds.setPlayers(linkFlocks);
     else if (BS.Birds.setPlayer) BS.Birds.setPlayer(birdMode() ? myFlock : -1);
@@ -261,20 +262,24 @@
     if (p === 'shield') { shieldT = SHIELD_TIME; toast('SHIELD UP', 1.2); snd('ring'); }
     else if (p === 'boost') { boostT = BOOST_TIME; toast('SPEED BOOST', 1.2); snd('whoosh'); }
     else {
-      var hr = C.hornRadius; C.hornRadius = 450; var blown = BS.Birds.horn(s); C.hornRadius = hr;
-      BS.Chase.shake(0.5); snd('whoosh'); toast('AIR BURST' + (blown ? ' x' + blown : ''), 1.2);
+      var hr = C.hornRadius; C.hornRadius = BURST_RANGE; var blown = BS.Birds.horn(s); C.hornRadius = hr;
+      BS.Chase.shake(0.5); snd('whoosh'); toast(blown ? 'AIR BURST x' + blown : 'AIR BURST: none in range', 1.2);
+      if (BS.PowerFX) BS.PowerFX.burst(s, BURST_RANGE);
     }
   }
   function abilityUI() {
-    var show = !birdMode() && mode === 'fly';
+    var show = !birdView() && mode === 'fly';
     $('abil').style.display = show ? 'block' : 'none';
     if (!show) return;
-    var br = $('btnRoll'), bp = $('btnPower'), W = BS.World, nxt = '';
-    br.classList.toggle('cool', rollCd > 0); br.firstElementChild.textContent = rollCd > 0 ? Math.ceil(rollCd) : 'ROLL';
-    for (var i = 0; i < W.rings.length; i++) if (!ringDone[i]) { nxt = POWER_NAME[RING_POWER[i % RING_POWER.length]]; break; }
-    bp.classList.toggle('ready', !!power); bp.classList.toggle('cool', !power);
-    bp.firstElementChild.textContent = power ? POWER_NAME[power] : 'POWER';
-    bp.lastElementChild.textContent = power ? 'tap to use' : (nxt ? 'next ring: ' + nxt : 'none left');
+    var bp = $('btnPower'), name, sub, live = '';
+    if (spinT > 0) { name = POWER_NAME[RING_POWER[Math.floor(spinT * 12) % RING_POWER.length]]; sub = '...'; }
+    else if (power) { name = POWER_NAME[power]; sub = 'tap to use'; }
+    else if (shieldT > 0) { name = Math.ceil(shieldT) + 's'; sub = 'shield'; live = 'shield'; }
+    else if (boostT > 0) { name = Math.ceil(boostT) + 's'; sub = 'boost'; live = 'boost'; }
+    else { name = 'EMPTY'; sub = 'fly through a ring'; }
+    bp.classList.toggle('ready', !!power && spinT <= 0); bp.classList.toggle('cool', !power && !live);
+    if (bp.firstElementChild.textContent !== name) bp.firstElementChild.textContent = name;
+    if (bp.lastElementChild.textContent !== sub) bp.lastElementChild.textContent = sub;
   }
 
   function splat() {
@@ -425,7 +430,7 @@
       if (!remote) { remote = { clock: f.clock, passed: 0, first: true }; if (BS.BirdUI && BS.BirdUI.cameraSnap) BS.BirdUI.cameraSnap(); BS.Chase.snap(camera, s); BS.Atmos.reset(); }
     } else { k = 1 - Math.exp(-9 * dt); s.x += dx * k; s.y += dy * k; s.z += dz * k; }
     k = 1 - Math.exp(-14 * dt); age = Math.min(age, 0.12);
-    s.yaw = turnTo(s.yaw, f.yaw, k); s.pitch += (f.pitch + f.pitchVel * age - s.pitch) * k; s.roll = turnTo(s.roll, f.roll + f.rollVel * age, k);
+    s.yaw = turnTo(s.yaw, f.yaw, k); s.pitch += (f.pitch + f.pitchVel * Math.cos(f.roll) * age - s.pitch) * k; s.roll = turnTo(s.roll, f.roll + f.rollVel * age, k);
     s.speed += (f.speed - s.speed) * k; s.throttle = f.throttle; s.vy = f.vy; s.rollVel = f.rollVel; s.pitchVel = f.pitchVel; s.stall = f.stall;
     s.engL = f.engL; s.engR = f.engR; s.flaps = f.flaps; s.gearDown = f.gearDown; s.onGround = f.onGround; s.rolling = f.rolling ? 1 : 0;
     // obstacle clock: runs on by itself, nudged to the pilot's
@@ -462,7 +467,7 @@
     else if (e.type === 'dodge') { if (me) { snd('whoosh'); toast(e.b ? 'Its shield held' : 'It rolled clear', 1.2); } }
     else if (e.type === 'near') { if (me) toast('SO CLOSE! +3', 1); }
     else if (e.type === 'engine') snd('engineFail');
-    else if (e.type === 'power') { snd('whoosh'); toast('The pilot used ' + (POWER_NAME[RING_POWER[e.a]] || 'a power-up'), 1.2); }
+    else if (e.type === 'power') { snd('whoosh'); if (RING_POWER[e.a] === 'burst' && BS.PowerFX) BS.PowerFX.burst(s, BURST_RANGE); toast('The pilot used ' + (POWER_NAME[RING_POWER[e.a]] || 'a power-up'), 1.2); }
   }
 
   // Ground roll and lift-off. Kept simple on purpose: accelerate, steer a little, pull back to rotate.
@@ -546,8 +551,11 @@
         var d = Math.hypot(s.x - r.x, s.y - r.y);
         if (d < r.r) {
           ringsHit++; ringHit[i] = true; score += C.score.ring; W.markRing(i, true);
-          power = RING_POWER[i % RING_POWER.length];                   // stored until the pilot uses it
-          toast('RING +' + C.score.ring + ': ' + POWER_NAME[power] + ' READY', 1.5);
+          if (power) toast('RING +' + C.score.ring + ': use your ' + POWER_NAME[power] + ' first', 1.5);
+          else {                                                       // a random ability, kept until the pilot uses it
+            power = RING_POWER[Math.floor(Math.random() * RING_POWER.length)]; spinT = SPIN_TIME;
+            toast('RING +' + C.score.ring, 1);
+          }
           if (birdMode()) usePower();                                  // the computer pilot uses it straight away
           safe(function () { BS.Audio.ring(); });
         } else { W.markRing(i, false); snd('ringMiss'); toast('Missed', 0.8); }
@@ -566,17 +574,10 @@
     // free barrel roll: hold the stick over and the plane rolls right round. While it is past
     // knife-edge and still rolling, the birds cannot connect.
     if (shieldT > 0) shieldT -= dt;
-    rollT = s.rolling ? 1 : 0;
-    rollCd -= dt;
-    if ((wantRoll || inp.horn) && rollCd <= 0 && !s.rolling && !jammed()) {       // instant barrel roll
-      var rd = Math.abs(inp.x) > 0.15 ? (inp.x > 0 ? 1 : -1) : (Math.sin(s.roll) >= 0 ? 1 : -1);
-      if (BS.Flight.barrelRoll(s, rd)) {
-        rollCd = ROLL_CD; snd('whoosh');
-        BS.Flight.shove(s, Math.cos(s.yaw) * 20 * rd, 0, Math.sin(s.yaw) * 20 * rd, 0, 0);   // and a sidestep
-      }
-    }
-    if (wantPower && power) usePower();
-    wantRoll = false; wantPower = false;
+    rollT = Math.cos(s.roll) < 0.2 && Math.abs(s.rollVel) > 0.35 ? 1 : 0;
+    if (spinT > 0) spinT -= dt;
+    if (wantPower && power && spinT <= 0) usePower();
+    wantPower = false;
     abilityUI();
 
     // birds (the airport keeps them off the final approach)
@@ -590,7 +591,7 @@
     else hideT -= dt;
     var hidden = hideT > 0, target = s;
     if (hidden) {
-      if (!decoy) { decoy = {}; for (var key in s) decoy[key] = s[key]; decoy.roll = 0; }
+      if (!decoy) { decoy = {}; for (var key in s) decoy[key] = s[key]; decoy.roll = 0; decoy.decoy = true; }
       var cp = Math.cos(decoy.pitch);
       decoy.x += Math.sin(decoy.yaw) * cp * decoy.speed * dt; decoy.y += Math.sin(decoy.pitch) * decoy.speed * dt;
       decoy.z -= Math.cos(decoy.yaw) * cp * decoy.speed * dt;
@@ -657,6 +658,7 @@
     else if (s.flaps && s.speed > C.maxLandSpeed) warn = 'Too fast to land';
     else if (birdsOn && !hidden && BS.Birds.nearest(s) < 380) warn = highF > 0.4 ? 'BIRDS AHEAD: you are exposed up here' : 'BIRDS AHEAD';
     else if (birdsOn && highF > 0.6) warn = 'EXPOSED: birds hit more easily up high';
+    if (birdView()) warn = '';
     lastWarn = warn;
     var we = $('warn'); we.style.display = warn ? 'block' : 'none'; if (warn) we.textContent = warn;
     if (s.stall > 0.05) BS.Chase.shake(s.stall * dt * 5);        // stall buffet
@@ -707,6 +709,7 @@
     if (BS.Obstacles) BS.Obstacles.update(dt, link === 'bird' && remote ? remote.clock : now / 1000);
     BS.PlaneView.update(s, dt); BS.PlaneView.updateFx(dt);
     BS.FX.update(dt);
+    if (BS.PowerFX) BS.PowerFX.update(dt, s);
     BS.Atmos.update(dt, s, mode === 'fly' || mode === 'rollout' || mode === 'takeoff', mode === 'rollout' || mode === 'takeoff');
     if (birdView() && BS.BirdUI && (mode === 'fly' || mode === 'takeoff' || mode === 'rollout' || mode === 'ending')) {
       BS.BirdUI.camera(camera, s, dt);
