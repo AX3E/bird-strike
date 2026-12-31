@@ -100,7 +100,7 @@ window.BS = window.BS || {};
     }
 
     // wingtip vapour: stronger the harder you bank or pull
-    var g = flying && !onGround ? Math.max(0, Math.min(1, (Math.abs(Math.sin(s.roll)) - 0.3) * 1.5 + (Math.cos(s.roll) < 0 ? 0.6 : 0) + Math.abs(s.pitchVel || 0) * 1.4)) : 0;
+    var g = flying && !onGround ? Math.max(0, Math.min(1, (Math.abs(Math.sin(s.roll)) - 0.3) * 1.5 + Math.max(0, Math.min(0.6, -1.5 * Math.cos(s.roll))) + Math.abs(s.pitchVel || 0) * 1.4)) : 0;
     g *= Math.max(0, Math.min(1, (speed - 40) / 25));
     trailTimer -= dt;
     var step = trailTimer <= 0; if (step) trailTimer = 0.03;

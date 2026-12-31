@@ -21,8 +21,10 @@ window.BS = window.BS || {};
   var PITCH_TRIM = 0.25;      // 1/s return to level with a neutral stick, fading out as the stick is used
   var BANK_NOSE_DROP = 0.04;  // rad/s nose drop with the wings vertical (none when level or upside down)
   var SHOVE_DECAY = 2.5;      // 1/s decay of a bird-hit shove
-  var LEVEL_FROM = 1.25, LEVEL_TO = 1.65;   // rad of bank between which wing levelling fades to nothing (about on its side)
-  var ROLL_OVER = 0.88;       // stick beyond this stops holding a bank and starts rolling right over
+  var LEVEL_FROM = 1.5, LEVEL_TO = 1.85;    // rad of bank between which wing levelling fades to nothing (about on its side)
+  var HOLD_FROM = 1.25, HOLD_TO = 1.65, HOLD_LEVEL = 0.7, HOLD_OVER = 0.88, HOLD_SLOW = 0.8;   // the same for fliers that hold a bank (no freeRoll)
+  var LEVEL_STICK = 0.08;     // the wings only level themselves with the stick closer to the centre than this
+  var SPIN_IN = 5, SPIN_OUT = 2.5;          // 1/s, how fast a turn blends into a barrel roll and back (s.spin)
   var MIN_SPEED = 8;          // m/s
   var MIN_TURN_SPEED = 30;    // m/s floor used in the turn-rate formula
   var ROLLOUT_DECEL = 9;      // m/s2 braking on the runway
@@ -41,7 +43,7 @@ window.BS = window.BS || {};
       engL: true, engR: true,
       stall: 0, flaps: false,
       shoveX: 0, shoveY: 0, shoveZ: 0,
-      pitchVel: 0, rollVel: 0,
+      pitchVel: 0, rollVel: 0, spin: 0,
       onGround: false
     };
   }
@@ -53,23 +55,32 @@ window.BS = window.BS || {};
     // ---- roll
     // Roll. Two ways to go round:
     //  - s.rolling (set by BS.Flight.barrelRoll): an instant, quick 360 that finishes wings-level.
-    //  - hold the stick hard over: there is no bank limit, so the plane keeps rolling.
-    // Up to about ROLL_OVER the stick picks a bank angle and holds it, and letting go levels the wings.
-    // That levelling only exists near upright. Past it the plane stays exactly how the pilot left it,
-    // upside down included, and never rights itself.
+    //  - with R.freeRoll (the plane), hold the stick over: the plane rolls and keeps rolling. How far the stick is over sets how fast,
+    //    and nothing else does: the same rate at every angle, so there is no wall to push through.
+    // Letting go levels the wings, but only near upright. Past that the plane stays exactly how the pilot
+    // left it, upside down included, and never rights itself.
+    // Without R.freeRoll (the birds) part stick picks a bank and holds it, and only a full stick rolls over.
     var easeR = 1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(ix)) * dt);
     if (s.rolling) {
-      var spin = (C.rollSpin || 8) * dt;
-      s.roll += s.rolling * spin; s.rollLeft -= spin; s.rollVel = s.rolling * 1.0;
+      var turnBy = (C.rollSpin || 8) * dt;
+      s.roll += s.rolling * turnBy; s.rollLeft -= turnBy; s.rollVel = s.rolling * 1.0;
       if (s.rollLeft <= 0) { s.roll = 0; s.rollVel = 0; s.rolling = 0; }
     } else {
-      var near = 1 - smooth((Math.abs(s.roll) - LEVEL_FROM) / (LEVEL_TO - LEVEL_FROM));         // 1 near upright, 0 on its side and beyond
-      var over = 1 - (1 - (C.overBankRate || 1)) * (1 - near);                    // a little slower once past the normal bank
-      var hold = direct ? 0 : near * (1 - smooth((Math.abs(ix) - ROLL_OVER) / (1 - ROLL_OVER)));
-      s.rollVel += ((ix * over - s.roll * C.autoLevel * hold) * R.rollRate * a - s.rollVel) * easeR;
+      var free = R.freeRoll, from = free ? LEVEL_FROM : HOLD_FROM, to = free ? LEVEL_TO : HOLD_TO;
+      var near = 1 - smooth((Math.abs(s.roll) - from) / (to - from));         // 1 near upright, 0 on its side and beyond
+      var level = direct ? 0 : free ? C.autoLevel * near * (1 - smooth(Math.abs(ix) / LEVEL_STICK))
+        : HOLD_LEVEL * near * (1 - smooth((Math.abs(ix) - HOLD_OVER) / (1 - HOLD_OVER)));
+      var rate = free ? 1 : 1 - (1 - HOLD_SLOW) * (1 - near);
+      s.rollVel += ((ix * rate - s.roll * level) * R.rollRate * a - s.rollVel) * easeR;
       s.roll += (s.rollVel + deadSide * DEAD_ROLL * near) * dt;
     }
     if (s.roll > Math.PI) s.roll -= 2 * Math.PI; else if (s.roll < -Math.PI) s.roll += 2 * Math.PI;
+
+    // s.spin: 0 = turning, 1 = in a barrel roll. It builds once the plane is past its side and still rolling
+    // over, and stays while the roll goes on. The nose then holds straight instead of swinging side to side.
+    var fast = smooth((Math.abs(s.rollVel) / (R.rollRate * a) - 0.3) / 0.4), spin = s.spin || 0;
+    spin += (fast * smooth((Math.abs(s.roll) - 0.9) / 0.6) * SPIN_IN * (1 - spin) - (1 - fast) * SPIN_OUT * spin) * dt;
+    s.spin = R.freeRoll ? clamp(spin, 0, 1) : 0;
 
     // ---- pitch
     s.pitchVel += (iy * R.pitchRate * a - s.pitchVel) * (1 - Math.exp(-C.response * (1 + (C.stickSnap || 0) * Math.abs(iy)) * dt));
@@ -78,14 +89,14 @@ window.BS = window.BS || {};
     s.pitch += s.pitchVel * Math.cos(s.roll) * dt;
     s.yaw += s.pitchVel * Math.sin(s.roll) / Math.max(0.6, Math.cos(s.pitch)) * dt;
     s.pitch -= s.pitch * PITCH_TRIM * (1 - smooth(Math.abs(iy) / 0.3)) * dt;
-    if (!s.rolling) s.pitch -= Math.sin(s.roll) * Math.sin(s.roll) * BANK_NOSE_DROP * dt;   // nose drops in a bank
+    if (!s.rolling) s.pitch -= Math.sin(s.roll) * Math.sin(s.roll) * BANK_NOSE_DROP * (1 - s.spin) * dt;   // nose drops in a bank
     s.pitch -= s.stall * STALL_NOSE_DROP * dt;                 // nose drops in a stall
     if (s.pitch > R.maxPitch) s.pitch = R.maxPitch;
     else if (s.pitch < -R.maxPitch) s.pitch = -R.maxPitch;
 
     // ---- yaw: coordinated turn from bank, plus the pull of a dead engine
     // turn from bank; fades out between knife-edge and 120 degrees so there is no jolt on the way over
-    if (!s.rolling) s.yaw += clamp(1 + 2 * Math.cos(s.roll), 0, 1) * C.gravity * Math.sin(s.roll) * 1.85 * turnK * dt;
+    if (!s.rolling) s.yaw += (1 - s.spin) * clamp(1 + 2 * Math.cos(s.roll), 0, 1) * C.gravity * Math.sin(s.roll) * 1.85 * turnK * dt;
   }
 
   // One fixed-size integration step.
@@ -181,7 +192,7 @@ window.BS = window.BS || {};
     s.onGround = true;
     s.pitch -= s.pitch * ease;
     s.roll -= s.roll * ease;
-    s.pitchVel = 0; s.rollVel = 0;
+    s.pitchVel = 0; s.rollVel = 0; s.spin = 0;
     s.stall = 0;
     s.speed -= ROLLOUT_DECEL * dt;
     if (s.speed < 0) s.speed = 0;
@@ -1460,7 +1471,8 @@ window.BS = window.BS || {};
     if (!(dt > 0)) dt = 0;
     yaw += angDiff(s.yaw, yaw) * (1 - Math.exp(-K_YAW * dt));
     pitch += (s.pitch * PITCH_SHARE - pitch) * (1 - Math.exp(-K_PITCH * dt));
-    roll += (Math.sin(s.roll) * Math.min(1, Math.abs(s.roll) < 1.2 ? 1.07 : 1) - roll) * (1 - Math.exp(-K_ROLL * dt));
+    // leans into a turn, but stays level in a barrel roll so the spin looks as even as it is
+    roll += (Math.sin(s.roll) * (1 - (s.spin || 0)) - roll) * (1 - Math.exp(-K_ROLL * (1 - 0.75 * (s.spin || 0)) * dt));
     dist += (DIST_BASE + s.speed * DIST_PER_SPEED - dist) * (1 - Math.exp(-K_DIST * dt));
     fov += (fovFor(s.speed) - fov) * (1 - Math.exp(-K_FOV * dt));
     shakeAmt *= Math.exp(-SHAKE_DECAY * dt);
